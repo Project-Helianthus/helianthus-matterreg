@@ -160,3 +160,22 @@ func TestPilotKindResolvesOnceWithComposedIdentity(t *testing.T) {
 		t.Fatal("pilot kind does not resolve to the composition entry")
 	}
 }
+
+func TestProfilesReturnsEveryKindWithoutSharingRows(t *testing.T) {
+	source, err := sourceFrom([]Profile{
+		{Kind: "synthetic.z", Attributes: []AttributeRow{{Name: "last"}}},
+		{Kind: "synthetic.a", Attributes: []AttributeRow{{Name: "first"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := source.Profiles()
+	if len(profiles) != 2 || profiles[0].Kind != "synthetic.a" || profiles[1].Kind != "synthetic.z" {
+		t.Fatalf("profiles = %+v, want both kinds in order", profiles)
+	}
+	profiles[0].Attributes[0].Name = "changed"
+	profile, ok := source.Lookup("synthetic.a")
+	if !ok || profile.Attributes[0].Name != "first" {
+		t.Fatalf("profile enumeration shared attribute storage: %+v", profile)
+	}
+}
