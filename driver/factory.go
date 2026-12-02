@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	gfnode "thingfabric.dev/go-fabric/node"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
@@ -181,6 +182,12 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	}
 	cfg := node.Config{
 		StoreDir: plan.Transports[0].ConfigKey,
+		// The development bridge starts from the catalog installation
+		// hierarchy. The default request must also work on an empty site.
+		Lens: graph.LensRequest{
+			Lens: "lens.installation_hierarchy", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+			Direction: graph.DirectionBoth, Depth: 16, PageSize: 50,
+		},
 		Profiles: f.profiles,
 		Roster:   f.roster,
 		ProductDescription: gfnode.ProductDescription{

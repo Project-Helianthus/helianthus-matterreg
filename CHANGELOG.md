@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The development Matter bridge starts from SemReg’s catalog installation
+  hierarchy, including when a site has no published resources.
+
 - Breaking: the Go module and package import paths moved from
   `github.com/Project-Helianthus/helianthus-matter-binding` to
   `github.com/Project-Helianthus/helianthus-matterreg`. Go callers must change
