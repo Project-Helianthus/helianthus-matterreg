@@ -125,9 +125,11 @@ func (f *factory) BindFlags(fs *flag.FlagSet) func() (enabled bool, options semd
 	}
 }
 
-// Descriptor declares no family: the bridge is northbound and publishes nothing
-// into SemReg.
-func (f *factory) Descriptor() semdriver.Descriptor { return semdriver.Descriptor{} }
+// Descriptor declares the Matter kind for host selection. The northbound
+// bridge publishes no family into SemReg.
+func (f *factory) Descriptor() semdriver.Descriptor {
+	return semdriver.Descriptor{Kinds: []semdriver.DriverKind{Kind}}
+}
 
 // Plan is pure. A disabled instance plans nothing; an enabled one plans one
 // instance whose single transport claim names the store directory.
