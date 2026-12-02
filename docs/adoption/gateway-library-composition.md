@@ -54,7 +54,9 @@ The public managed-driver constructor is
 `github.com/Project-Helianthus/helianthus-matterreg/driver.NewFactory`. It is
 implemented by the bridge node work that follows this page. The gateway
 composition imports only this constructor, in the exact operator-approved
-profile file.
+profile file. The factory uses every resource kind accepted by the embedded
+composition loader. The current embedded composition contains only the
+Electrical Sensor pilot.
 
 The contract is the zero-argument `func NewFactory() *factory`. The returned
 concrete factory implements `semreg/v1/driver.Factory`. It also owns

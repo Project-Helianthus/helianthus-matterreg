@@ -23,7 +23,6 @@ import (
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/publication"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
-	"github.com/Project-Helianthus/helianthus-matterreg/targets/pilot"
 )
 
 const (
@@ -77,11 +76,8 @@ func load() ([]composition.Profile, []publication.Row, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	profile, ok := source.Lookup(pilot.ResourceKind)
-	if !ok {
-		return nil, nil, fmt.Errorf("driver: no composition profile for %s", pilot.ResourceKind)
-	}
-	return []composition.Profile{profile}, rosterOf([]composition.Profile{profile}), nil
+	profiles := source.Profiles()
+	return profiles, rosterOf(profiles), nil
 }
 
 func rosterOf(profiles []composition.Profile) []publication.Row {

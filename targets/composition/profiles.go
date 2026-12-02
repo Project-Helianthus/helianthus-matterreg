@@ -7,6 +7,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/pilot"
 )
@@ -153,6 +155,15 @@ func (s Source) Lookup(kind string) (Profile, bool) {
 		return Profile{}, false
 	}
 	return cloneProfile(profile), true
+}
+
+// Profiles returns independent copies of all loaded profiles, ordered by kind.
+func (s Source) Profiles() []Profile {
+	profiles := make([]Profile, 0, len(s.byKind))
+	for _, kind := range slices.Sorted(maps.Keys(s.byKind)) {
+		profiles = append(profiles, cloneProfile(s.byKind[kind]))
+	}
+	return profiles
 }
 
 func sourceFrom(profiles []Profile) (Source, error) {
