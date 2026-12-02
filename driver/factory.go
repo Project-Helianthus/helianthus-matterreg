@@ -247,8 +247,13 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, launche
 	}
 	if err := bridge.InitializeFeed(startCtx); err != nil {
 		cancel()
+		close(sub.done)
+		if closeErr := bridge.Stop(context.WithoutCancel(ctx)); closeErr != nil {
+			i.bridge = bridge
+			return errors.Join(err, closeErr)
+		}
 		i.subscription.Store(nil)
-		return errors.Join(err, bridge.Stop(context.WithoutCancel(ctx)))
+		return err
 	}
 	i.bridge = bridge
 	go sub.follow(feedCtx, bridge)
@@ -297,11 +302,10 @@ func (i *instance) Stop(ctx context.Context) semdriver.CloseReport {
 	case <-ctx.Done():
 		return semdriver.CloseReport{Err: ctx.Err()}
 	}
-	bridge := i.bridge
-	i.bridge = nil
-	i.subscription.Store(nil)
-	if err := bridge.Stop(ctx); err != nil {
+	if err := i.bridge.Stop(ctx); err != nil {
 		return semdriver.CloseReport{Err: err}
 	}
+	i.bridge = nil
+	i.subscription.Store(nil)
 	return semdriver.CloseReport{Confirmed: true}
 }

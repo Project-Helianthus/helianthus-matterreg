@@ -207,10 +207,12 @@ func (b *Bridge) Stop(ctx context.Context) error {
 	if b.running == nil {
 		return nil
 	}
-	running := b.running
+	if err := b.running.Stop(ctx); err != nil {
+		return err
+	}
 	b.running, b.node, b.mounted = nil, nil, map[string]*entry{}
 	b.cursor, b.haveCursor = driver.Cursor{}, false
-	return running.Stop(ctx)
+	return nil
 }
 
 // Node returns the running SDK node, nil before Start.
