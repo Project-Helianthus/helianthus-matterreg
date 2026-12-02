@@ -23,6 +23,26 @@ const (
 	encoderKelvinToCentiCelsus = "kelvin_to_centicelsius"
 )
 
+// InitializeFeed applies the session's current capture and records the
+// position from which the next Refresh waits for commits.
+func (b *Bridge) InitializeFeed(ctx context.Context) error {
+	input := b.cfg.Input
+	if input == nil {
+		return ErrNoInput
+	}
+	cut, err := input.Capture(ctx, driver.Filter{})
+	if err != nil {
+		return err
+	}
+	if _, err := b.applyCut(ctx, input, cut); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.cursor, b.haveCursor = driver.Cursor{}, true
+	b.mu.Unlock()
+	return nil
+}
+
 // Refresh reads SemReg once through the configured SemanticInput and brings
 // the endpoints to what it read. The first Refresh after Start, and a Refresh
 // answered with a resync, reads a new Capture and its lens; any other Refresh

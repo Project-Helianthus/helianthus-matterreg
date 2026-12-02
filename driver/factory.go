@@ -15,6 +15,7 @@ import (
 	"io"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	gfnode "thingfabric.dev/go-fabric/node"
@@ -206,13 +207,24 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 type instance struct {
 	cfg node.Config
 
-	mu     sync.Mutex
-	bridge *node.Bridge
+	mu           sync.Mutex
+	bridge       *node.Bridge
+	subscription atomic.Pointer[semanticSubscription]
 }
 
-// Start builds the bridge over the session's SemanticInput and ScopedOperations,
-// starts it and reads SemReg once.
+type semanticSubscription struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	failed chan struct{}
+}
+
+// Start opens the Matter node, applies the current capture and then follows
+// SemReg commits in the background.
 func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
+	return i.start(ctx, session, nil)
+}
+
+func (i *instance) start(ctx context.Context, session semdriver.Session, launcher node.Launcher) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.bridge != nil {
@@ -220,34 +232,78 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	}
 	cfg := i.cfg
 	cfg.Input = session.SemanticInput()
-	bridge, err := node.New(cfg)
+	bridge, err := node.NewWith(cfg, launcher)
 	if err != nil {
 		return err
 	}
 	bridge.SetOperations(session.ScopedOperations())
-	if err := bridge.Start(ctx); err != nil {
+	feedCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	sub := &semanticSubscription{cancel: cancel, done: make(chan struct{}), failed: make(chan struct{})}
+	i.subscription.Store(sub)
+	startCtx, cancelStart := context.WithCancel(ctx)
+	stopCancelStart := context.AfterFunc(feedCtx, cancelStart)
+	defer stopCancelStart()
+	defer cancelStart()
+	if err := bridge.Start(startCtx); err != nil {
+		cancel()
+		i.subscription.Store(nil)
 		return err
 	}
-	if _, err := bridge.Refresh(ctx); err != nil {
-		_ = bridge.Stop(context.WithoutCancel(ctx))
-		return err
+	if err := bridge.InitializeFeed(startCtx); err != nil {
+		cancel()
+		i.subscription.Store(nil)
+		return errors.Join(err, bridge.Stop(context.WithoutCancel(ctx)))
 	}
 	i.bridge = bridge
+	go sub.follow(feedCtx, bridge)
 	return nil
 }
 
-// FenceWithdrawal is nonblocking and calls nothing.
-func (i *instance) FenceWithdrawal() {}
+func (s *semanticSubscription) follow(ctx context.Context, bridge *node.Bridge) {
+	defer close(s.done)
+	for ctx.Err() == nil {
+		if _, err := bridge.Refresh(ctx); err != nil {
+			if ctx.Err() == nil {
+				close(s.failed)
+			}
+			return
+		}
+	}
+}
 
-// Stop stops the bridge.
+// TerminalFailure gives the host the subscription failure signal for this instance.
+func (i *instance) TerminalFailure() <-chan struct{} {
+	if sub := i.subscription.Load(); sub != nil {
+		return sub.failed
+	}
+	return nil
+}
+
+// FenceWithdrawal cancels the subscription without waiting for it to drain.
+func (i *instance) FenceWithdrawal() {
+	if sub := i.subscription.Load(); sub != nil {
+		sub.cancel()
+	}
+}
+
+// Stop drains the subscription before closing the bridge.
 func (i *instance) Stop(ctx context.Context) semdriver.CloseReport {
+	i.FenceWithdrawal()
 	i.mu.Lock()
-	bridge := i.bridge
-	i.bridge = nil
-	i.mu.Unlock()
-	if bridge == nil {
+	defer i.mu.Unlock()
+	if i.bridge == nil {
 		return semdriver.CloseReport{Confirmed: true}
 	}
+	sub := i.subscription.Load()
+	sub.cancel()
+	select {
+	case <-sub.done:
+	case <-ctx.Done():
+		return semdriver.CloseReport{Err: ctx.Err()}
+	}
+	bridge := i.bridge
+	i.bridge = nil
+	i.subscription.Store(nil)
 	if err := bridge.Stop(ctx); err != nil {
 		return semdriver.CloseReport{Err: err}
 	}

@@ -69,7 +69,12 @@ installs exactly two options:
 Standalone `OutputBindings.Matter` stays effective and enables the bridge when no
 flag is passed. Official nomatter registers neither option. Direct construction
 and pure `Plan(Config)` remain usable in a second host without any flag setup.
-The managed lifecycle stays in process.
+The managed lifecycle stays in process. Start applies the current SemReg
+capture and returns without waiting for a later commit. The running bridge
+follows the scoped SemReg cursor with blocking Resume calls, including a new
+capture when SemReg calls for resynchronization. Withdrawal cancels the
+pending call. Stop waits for the subscription to exit before closing the
+Matter node.
 
 ## Composition states and factory boundary
 
