@@ -59,7 +59,9 @@ composition loader. The current embedded composition contains only the
 Electrical Sensor pilot.
 
 The contract is the zero-argument `func NewFactory() *factory`. The returned
-concrete factory implements `semreg/v1/driver.Factory`. It also owns
+concrete factory implements `semreg/v1/driver.Factory` and declares the
+`matter` kind for host selection. The northbound driver declares no
+SemReg publication family. The factory also owns
 `BindFlags(*flag.FlagSet) func() (enabled bool, options semdriver.Config)` for
 the enabled profile. `BindFlags` binds on the existing pre-parse flag set and
 reads the returned ordinary enablement and opaque options after parse. It

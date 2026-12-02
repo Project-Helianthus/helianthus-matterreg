@@ -161,9 +161,9 @@ func mustJSON(t *testing.T, v any) []byte {
 	return raw
 }
 
-func TestDescriptorDeclaresNoFamilyAndIsValid(t *testing.T) {
+func TestDescriptorDeclaresMatterKindAndNoFamily(t *testing.T) {
 	d := driver.NewFactory().Descriptor()
-	if len(d.Families) != 0 || d.Validate() != nil {
+	if !reflect.DeepEqual(d.Kinds, []semdriver.DriverKind{driver.Kind}) || len(d.Families) != 0 || d.Validate() != nil {
 		t.Fatalf("descriptor = %+v", d)
 	}
 }
