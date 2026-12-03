@@ -145,12 +145,11 @@ no authorization gate; authentication/authorization remain later lifecycle work.
 
 ### Diagnostic and control planes
 
-Status facts are diagnostic; `infrastructure.status.interlock` is also in the
-control plane, and that membership records no command support.
+Status facts are diagnostic.
 
 | Key: catalog element (planes) | Provenance: family / owner and source | Native evidence / qualification | SemReg field / service | Target evidence | Mandatory gaps | Direction | Status; loss or withholding reason | Proven / Hypothesis / Unknown; concrete falsifier | Public evidence locator |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `infrastructure.status.breaker` (diagnostic); `infrastructure.status.interlock` (control, diagnostic) | Electrical infrastructure / SemReg, S | Native unavailable; unqualified | `infrastructure.status.breaker` closed/open, `infrastructure.status.interlock` active/clear; circuit | T? | G; source status interpretation | RO | Withheld from metering; status is not command support | Proven symbols; Unknown target/publication | S `fields`, `index` |
+| `infrastructure.status.breaker` (diagnostic) | Electrical infrastructure / SemReg, S | Native unavailable; unqualified | `infrastructure.status.breaker` closed/open; circuit | T? | G; source status interpretation | RO | Withheld from metering; status is not command support | Proven symbols; Unknown target/publication | S `fields`, `index` |
 | `infrastructure.status.connection` (diagnostic); `infrastructure.status.readiness` (diagnostic) | Electrical infrastructure / SemReg, S | Native unavailable; unqualified | `infrastructure.status.connection` connected/disconnected, `infrastructure.status.readiness` not_ready/ready; grid_connection | T? | G; status provenance | RO | Withheld; readiness does not grant endpoint admission | Proven symbols; Unknown target/publication | S `fields`; R `evaluate` |
 | `infrastructure.status.fault` (diagnostic) | Electrical infrastructure / SemReg, S | Native unavailable; unqualified | `infrastructure.status.fault` clear/present; site | T? | G; fault interpretation | RO | Withheld; do not collapse arbitrary native events | Proven symbols; Unknown native mapping/target | S `fields` |
 | `infrastructure.status.fault` (diagnostic) | SunSpec meter / modbusreg, M | `Evt` bitfield; Power_Failure, Under_Voltage, Low_PF, Over_Current, Over_Voltage, Missing_Sensor, reserved/OEM symbols; unqualified | `infrastructure.status.fault` is not an accepted event mapping | T? | G; event interpretation, unknown bits | RO | Withheld; preserve raw event bits and symbols rather than boolean collapse | Proven symbolic definitions; Unknown target/status mapping | M `meterEventSymbols`, `meterFieldID` |

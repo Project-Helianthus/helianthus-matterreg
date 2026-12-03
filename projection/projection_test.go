@@ -9,11 +9,8 @@ import (
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/infrastructure"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/pv"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/storage"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/projection"
 )
 
@@ -116,15 +113,61 @@ func TestCanonicalJSONIsDeterministicForEquivalentResult(t *testing.T) {
 	}
 }
 
-// semregCatalogItemCount counts the facts, capabilities and operations the five
-// SemReg pack catalogs declare, which is what the projection must request and
-// dispose of one for one.
-func semregCatalogItemCount() int {
-	total := 0
-	for _, pack := range []semreg.PackMetadata{evse.Metadata(), infrastructure.Metadata(), pv.Metadata(), storage.Metadata(), thermal.Metadata()} {
-		total += len(pack.Fields) + len(pack.Capabilities) + len(pack.Operations)
+func projectedCatalogItem(kind projection.ItemKind, ref semreg.DefinitionRef) bool {
+	switch ref.Pack.ID {
+	case "helianthus.pack.evse", "helianthus.pack.infrastructure", "helianthus.pack.pv", "helianthus.pack.storage", "helianthus.pack.thermal":
+		return kind == projection.ItemFact || kind == projection.ItemCapability || kind == projection.ItemOperation
+	default:
+		return false
 	}
-	return total
+}
+
+func currentProjectionCatalog(t *testing.T) map[projection.RequestedItem]semreg.DefinitionRef {
+	t.Helper()
+	catalog, err := graph.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := map[projection.RequestedItem]semreg.DefinitionRef{}
+	for _, element := range catalog.Elements() {
+		ref, packOwned := element.Ref.DefinitionRef()
+		kind := projection.ItemKind(element.ElementKind)
+		if !packOwned || !projectedCatalogItem(kind, ref) {
+			continue
+		}
+		item := projection.RequestedItem{Kind: kind, ItemID: ref.ID}
+		if _, duplicate := items[item]; duplicate {
+			t.Fatalf("duplicate current catalog item %s %s", item.Kind, item.ItemID)
+		}
+		items[item] = ref
+	}
+	if len(items) != 1220 {
+		t.Fatalf("current catalog has %d projection items, want 1220", len(items))
+	}
+	return items
+}
+
+func assertCurrentCatalogCoverage(t *testing.T, report projection.ProjectionReport) {
+	t.Helper()
+	catalog := currentProjectionCatalog(t)
+	requested := make(map[projection.RequestedItem]int, len(report.Requested))
+	for _, item := range report.Requested {
+		requested[item]++
+	}
+	disposed := make(map[projection.RequestedItem]int, len(report.Dispositions))
+	for _, row := range report.Dispositions {
+		disposed[projection.RequestedItem{Kind: row.Kind, ItemID: row.ItemID}]++
+	}
+	for item := range catalog {
+		if requested[item] != 1 || disposed[item] != 1 {
+			t.Fatalf("catalog item %s %s requested %d times and disposed %d times, want one each",
+				item.Kind, item.ItemID, requested[item], disposed[item])
+		}
+	}
+	if len(report.Requested) != len(catalog) || len(report.Dispositions) != len(catalog) {
+		t.Fatalf("report includes non-catalog rows: %d requests and %d dispositions for %d catalog items",
+			len(report.Requested), len(report.Dispositions), len(catalog))
+	}
 }
 
 type matterFixture struct {
@@ -144,9 +187,10 @@ func TestProjectEVSECurrentEndToEndAndContractPin(t *testing.T) {
 	if len(first.Document.Attributes) != 1 || first.Document.Attributes[0].Element != evseActiveCurrent || first.Document.Attributes[0].Value.Milliampere != "3200" {
 		t.Fatalf("unexpected target document: %#v", first.Document)
 	}
-	if !reflect.DeepEqual(first.Report.Manifest, Manifest()) || len(first.Report.Requested) != semregCatalogItemCount() || len(first.Report.Dispositions) != semregCatalogItemCount() || semregCatalogItemCount() != 1106 {
-		t.Fatalf("unexpected projection report: %#v", first.Report)
+	if !reflect.DeepEqual(first.Report.Manifest, Manifest()) {
+		t.Fatalf("unexpected projection manifest: %#v", first.Report.Manifest)
 	}
+	assertCurrentCatalogCoverage(t, first.Report)
 	var transformed int
 	for _, disposition := range first.Report.Dispositions {
 		if disposition.ItemID == "evse.ac.current" && disposition.Kind == projection.ItemFact {
