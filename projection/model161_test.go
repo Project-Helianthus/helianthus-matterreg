@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/projection"
 )
 
@@ -55,6 +56,7 @@ func TestAA03TargetAndFullLedger(t *testing.T) {
 	if !reflect.DeepEqual(got.Report.Manifest, wantManifest) {
 		t.Fatalf("manifest=%#v", got.Report.Manifest)
 	}
+	assertCurrentCatalogCoverage(t, got.Report)
 	requested, dispositions := Ledger()
 	if !reflect.DeepEqual(got.Report.Requested, requested) || len(got.Report.Dispositions) != len(dispositions) {
 		t.Fatal("incomplete ledger")
@@ -506,8 +508,8 @@ func TestAA03EmptyProjectionCurrentRowMustBeLedgerRow(t *testing.T) {
 }
 
 // docsSemanticRootEnv names an immutable docs-semantic checkout holding the
-// adopted roster. Without it the test reads the repository-local staged
-// reference; when neither is present the pin cannot be compared here and the
+// adopted roster and its catalog. Without it the test reads the repository-local
+// staged references; when neither is present the pin cannot be compared here and the
 // public mapping gates remain the authority.
 const docsSemanticRootEnv = "HELIANTHUS_DOCS_SEMANTIC_ROOT"
 
@@ -526,19 +528,16 @@ func stagedDocsSemanticRoot(t *testing.T) string {
 	return root
 }
 
-type roster161Ref struct {
-	Pack struct {
-		ID      string `json:"id"`
-		Version string `json:"version"`
-	} `json:"pack"`
-	ID string `json:"id"`
+type roster161Key struct {
+	Kind projection.ItemKind
+	Ref  semreg.DefinitionRef
 }
 
 type roster161Row struct {
-	Ref         roster161Ref `json:"ref"`
-	Kind        string       `json:"kind"`
-	Disposition string       `json:"disposition"`
-	Reason      string       `json:"reason"`
+	Ref         semreg.DefinitionRef `json:"ref"`
+	Kind        string               `json:"kind"`
+	Disposition string               `json:"disposition"`
+	Reason      string               `json:"reason"`
 	Target      *struct {
 		DeviceTypeID uint32 `json:"device_type_id"`
 		ClusterID    uint32 `json:"cluster_id"`
@@ -578,37 +577,71 @@ func readRoster161(root, path, digest string) (roster161, error) {
 	return roster, nil
 }
 
-// checkRoster161 compares the adopted roster with the 1.6.1 manifest and the
-// shared ledger. Every manifest pack must be pinned at the manifest version.
-// Further pack pins and further fact, capability and operation rows are kept.
-// The ledger rows must be present. The only transformed fact is evse.ac.current.
-// Every other fact, capability and operation is unmapped. A service row stays
-// an unrequested service. Event rows must be unmapped. Relation rows are counted and are not projected here.
-func checkRoster161(roster roster161) (map[string]int, error) {
+// The pinned roster declares this catalog as its derivation input. Read the
+// catalog from the same docs-semantic revision as the roster (EP02, PR 276).
+func readRosterCatalog161(t *testing.T, root string) map[roster161Key]struct{} {
+	t.Helper()
+	const path = "api/v1/element-catalog-v1.json"
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatalf("read docs-semantic %s from the pinned Matter 1.6.1 roster revision: %v", path, err)
+	}
+	catalog, err := graph.Decode(raw)
+	if err != nil {
+		t.Fatalf("decode roster catalog: %v", err)
+	}
+	items := map[roster161Key]struct{}{}
+	for _, element := range catalog.Elements() {
+		ref, packOwned := element.Ref.DefinitionRef()
+		if !packOwned {
+			continue
+		}
+		switch element.ElementKind {
+		case graph.KindFact, graph.KindCapability, graph.KindOperation, graph.KindService, graph.KindRelation, graph.KindEvent:
+			key := roster161Key{Kind: projection.ItemKind(element.ElementKind), Ref: ref}
+			if _, duplicate := items[key]; duplicate {
+				t.Fatalf("duplicate roster catalog item %+v", key)
+			}
+			items[key] = struct{}{}
+		}
+	}
+	return items
+}
+
+// checkRoster161 compares the frozen roster with its catalog and the 1.6.1
+// manifest, and checks the disposition rules of the frozen mapping.
+func checkRoster161(roster roster161, catalog map[roster161Key]struct{}) (map[string]int, error) {
 	manifest := Manifest161()
 	if roster.Contract != Contract || roster.Target.Name != string(TargetID) || roster.Target.Version != string(TargetVersion161) || roster.MappingRevision.String() != string(MappingRevision161) {
 		return nil, errors.New("roster identity differs from the 1.6.1 target")
 	}
-	packs := make(map[string]string, len(roster.Pins.Packs))
+	packs := make(map[semreg.DefinitionID]semreg.SemanticVersion, len(roster.Pins.Packs))
 	for name, version := range roster.Pins.Packs {
-		packs["helianthus.pack."+name] = version
+		packs[semreg.DefinitionID("helianthus.pack."+name)] = semreg.SemanticVersion(version)
 	}
 	for _, pack := range manifest.PackVersions {
-		if packs[string(pack.ID)] != string(pack.Version) {
-			return nil, fmt.Errorf("roster pins %s at %q", pack.ID, packs[string(pack.ID)])
+		if packs[pack.ID] != pack.Version {
+			return nil, fmt.Errorf("roster pins %s at %q", pack.ID, packs[pack.ID])
 		}
 	}
 	ignored := map[string]int{}
-	requested := make([]projection.RequestedItem, 0, len(roster.Rows))
+	seen := make(map[roster161Key]struct{}, len(roster.Rows))
 	transformed := 0
 	for _, row := range roster.Rows {
 		if version, ok := packs[row.Ref.Pack.ID]; !ok || version != row.Ref.Pack.Version {
 			return nil, fmt.Errorf("row %s names an unpinned pack", row.Ref.ID)
 		}
 		kind := projection.ItemKind(row.Kind)
+		key := roster161Key{Kind: kind, Ref: row.Ref}
+		if _, ok := catalog[key]; !ok {
+			return nil, fmt.Errorf("roster row %+v is outside its catalog cohort", key)
+		}
+		if _, duplicate := seen[key]; duplicate {
+			return nil, fmt.Errorf("duplicate roster row %+v", key)
+		}
+		seen[key] = struct{}{}
 		switch kind {
 		case projection.ItemFact, projection.ItemCapability, projection.ItemOperation:
-			requested = append(requested, projection.RequestedItem{Kind: kind, ItemID: semreg.DefinitionID(row.Ref.ID)})
 			if kind == projection.ItemFact && row.Ref.ID == "evse.ac.current" {
 				if row.Disposition != string(projection.ProjectionTransformed) || row.Target == nil || row.Target.DeviceTypeID != 0x0510 || row.Target.ClusterID != 0x0090 || row.Target.AttributeID != 0x0005 {
 					return nil, errors.New("current row is not the transformed ActiveCurrent mapping")
@@ -638,14 +671,9 @@ func checkRoster161(roster roster161) (map[string]int, error) {
 	if transformed != 1 {
 		return nil, errors.New("roster does not contain exactly one transformed current row")
 	}
-	have := make(map[projection.RequestedItem]struct{}, len(requested))
-	for _, item := range requested {
-		have[item] = struct{}{}
-	}
-	want, _ := Ledger()
-	for _, item := range want {
-		if _, ok := have[item]; !ok {
-			return nil, fmt.Errorf("roster omits %s %s", item.Kind, item.ItemID)
+	for key := range catalog {
+		if _, ok := seen[key]; !ok {
+			return nil, fmt.Errorf("roster omits %+v", key)
 		}
 	}
 	return ignored, nil
@@ -657,17 +685,44 @@ func TestAA03RosterPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ignored, err := checkRoster161(roster)
+	historical := readRosterCatalog161(t, root)
+	ignored, err := checkRoster161(roster, historical)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ignored["service"] == 0 || ignored[string(projection.ItemRelation)] == 0 {
 		t.Fatalf("roster derived from the element catalog lacks service or relation rows: %v", ignored)
 	}
+
+	current := currentProjectionCatalog(t)
+	var shared, historicalOnly, currentOnly int
+	for key := range historical {
+		if !projectedCatalogItem(key.Kind, key.Ref) {
+			continue
+		}
+		item := projection.RequestedItem{Kind: key.Kind, ItemID: key.Ref.ID}
+		if current[item] == key.Ref {
+			shared++
+		} else {
+			historicalOnly++
+		}
+	}
+	for item, ref := range current {
+		if _, ok := historical[roster161Key{Kind: item.Kind, Ref: ref}]; !ok {
+			currentOnly++
+		}
+	}
+	if shared != 1075 || historicalOnly != 3 || currentOnly != 145 {
+		t.Fatalf("catalog cohorts: %d shared, %d historical only, %d current only; want 1075, 3, 145",
+			shared, historicalOnly, currentOnly)
+	}
+	t.Logf("%d frozen roster rows; five-pack catalog cohorts: %d shared, %d historical only, %d current only",
+		len(historical), shared, historicalOnly, currentOnly)
 }
 
 func TestAA03RosterPinRejectsDrift(t *testing.T) {
 	root := stagedDocsSemanticRoot(t)
+	catalog := readRosterCatalog161(t, root)
 	t.Run("path", func(t *testing.T) {
 		if _, err := readRoster161(root, DocsSemanticContractPath, DocsSemanticContractSHA256161); err == nil {
 			t.Fatal("accepted the historical contract under the 1.6.1 digest")
@@ -710,6 +765,14 @@ func TestAA03RosterPinRejectsDrift(t *testing.T) {
 		"unmapped row disposed":  func(r *roster161) { firstRow(r, string(projection.ItemOperation)).Disposition = "unsupported" },
 		"unmapped row reason":    func(r *roster161) { firstRow(r, string(projection.ItemOperation)).Reason = "matter.altered.v1" },
 		"row from unpinned pack": func(r *roster161) { firstRow(r, string(projection.ItemRelation)).Ref.Pack.Version = "9.0.0" },
+		"row pack id":            func(r *roster161) { firstRow(r, "event").Ref.Pack.ID = "helianthus.pack.evse" },
+		"row element id":         func(r *roster161) { firstRow(r, "event").Ref.ID = "energy.event.other" },
+		"row element version":    func(r *roster161) { firstRow(r, "event").Ref.Version = "9.0.0" },
+		"row kind within scope": func(r *roster161) {
+			firstRow(r, string(projection.ItemOperation)).Kind = string(projection.ItemCapability)
+		},
+		"duplicate row replacing another": func(r *roster161) { r.Rows[1] = r.Rows[0] },
+		"missing row":                     func(r *roster161) { r.Rows = r.Rows[1:] },
 		"current attribute": func(r *roster161) {
 			for i := range r.Rows {
 				if r.Rows[i].Ref.ID == "evse.ac.current" && r.Rows[i].Target != nil {
@@ -724,11 +787,11 @@ func TestAA03RosterPinRejectsDrift(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := checkRoster161(roster); err != nil {
+			if _, err := checkRoster161(roster, catalog); err != nil {
 				t.Fatalf("control: %v", err)
 			}
 			mutate(&roster)
-			if _, err := checkRoster161(roster); err == nil {
+			if _, err := checkRoster161(roster, catalog); err == nil {
 				t.Fatalf("accepted %s drift", name)
 			}
 		})
