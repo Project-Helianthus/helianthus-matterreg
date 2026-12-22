@@ -2,6 +2,7 @@ package driver
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -46,6 +47,10 @@ func TestFactoryLensReadsAnEmptySemRegSite(t *testing.T) {
 	cfg := configured.(*instance).cfg
 	names := []string{string(cfg.Lens.Lens)}
 	for _, request := range append([]graph.LensRequest{cfg.Lens}, cfg.Join...) {
+		if request.Entry.Kind == graph.EntryResource {
+			// It is read for each device of the site, and there is none.
+			continue
+		}
 		lens, err := graph.RetrieveLens(store, catalog, request, evaluation)
 		if err != nil {
 			t.Fatalf("%s: %v", request.Lens, err)
@@ -55,9 +60,14 @@ func TestFactoryLensReadsAnEmptySemRegSite(t *testing.T) {
 		}
 	}
 	for _, request := range cfg.Join {
-		names = append(names, string(request.Lens))
+		names = append(names, fmt.Sprintf("%s %s %d", request.Lens, request.Entry.Kind, request.Depth))
 	}
-	if want := []string{"lens.installation_hierarchy", "lens.thermal", "lens.provenance"}; !slices.Equal(names, want) {
-		t.Fatalf("lenses %v, want %v", names, want)
+	want := []string{
+		"lens.installation_hierarchy", "lens.thermal lens_roots 8", "lens.provenance lens_roots 8",
+		"lens.energy_flow lens_roots 16", "lens.energy_flow resource 16",
+		"lens.equipment_composition lens_roots 8", "lens.equipment_composition resource 8",
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("lenses %q, want %q", names, want)
 	}
 }

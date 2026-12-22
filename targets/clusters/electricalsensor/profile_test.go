@@ -18,7 +18,7 @@ type key struct {
 }
 
 func TestKindsAndDeviceType(t *testing.T) {
-	if !reflect.DeepEqual(Kinds(), []string{"resource.meter", "resource.grid_connection", "resource.electrical_circuit"}) {
+	if !reflect.DeepEqual(Kinds(), []string{"resource.electrical_circuit"}) {
 		t.Fatalf("kinds %v", Kinds())
 	}
 	if DeviceTypeID != 0x0510 || DeviceTypeRevision != 1 {

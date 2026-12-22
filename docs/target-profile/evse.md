@@ -208,76 +208,71 @@ production profile, conformance, certification or interoperability is establishe
 Production admission remains denied. Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
-## EVSE profile
+## Energy EVSE profile
 
-The kinds `resource.charging_station` and `resource.evse` compose the EVSE
-device type (`0x050C`, revision 2). The profile is `targets/clusters/evse/`; the
-cluster tables are under `targets/clusters/` (`energyevse`, `energyevsemode`
-and the electrical tables). The device type requires three nested parts under
-the one resource root, each in the multiplicity the data model gives (min 1).
-They need no separately admitted SemReg resource.
+`resource.evse` composes as Energy EVSE `0x050C` (revision 2). The profile is
+`targets/clusters/evse/`. A charging station has no endpoint of its own, so a
+charger appears once.
 
-| Placement | Device type | Mounted clusters and required features |
+| Placement | Device type | Mounted clusters and features |
 | --- | --- | --- |
-| root | EVSE `0x050C` | Descriptor; Energy EVSE `0x0099` with PREF (the cluster itself requires it); Energy EVSE Mode `0x009D` |
-| `power_source` | Power Source `0x0011` | Power Source |
-| `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PFR and `Forecast` |
-| `electrical_sensor` | Electrical Sensor `0x0510` | Electrical Power Measurement; Electrical Energy Measurement; Power Topology (required by the Electrical Sensor device type itself) |
+| root | Energy EVSE `0x050C` | Energy EVSE `0x0099` with PREF; Energy EVSE Mode `0x009D` |
+| `power_source` | Power Source `0x0011` | Power Source with WIRED |
+| `electrical_sensor` | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Electrical Energy Measurement with IMPE and CUME; Power Topology with TREE |
+| `phase`, one for each phase of the charger that publishes a value | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Power Topology with TREE |
+| `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PA and PFR |
 
-Identify and Temperature Measurement are optional and not mounted. The EVSE
-commands `Disable` and `EnableCharging` are mandatory in the data model; the
-target maps no operation for them, so the profile carries no command handler,
-inverse encoder or writable row.
+The sensors carry a number tag where the charger has more than one. Identify and
+Temperature Measurement are not mounted.
 
-**Mandatory elements.** The 1.6.1 target maps one attribute for these kinds,
-`evse.ac.current` to Electrical Power Measurement `ActiveCurrent` (optional in
-the data model), fed from SemReg through the `ampere_to_milliampere` encoder.
-The encoding is exact: amperes are multiplied by 1000, an input that does not
-give an integral milliampere value is reported and not rounded, and the target's
-signed range is enforced. The mapped row sits on the `electrical_sensor` part.
-It does not discharge a mandatory element.
+| Attribute | Element | Without a fact |
+| --- | --- | --- |
+| `State` | `evse.status.state` of the one connector | null |
+| `SupplyState`, `FaultState` | `evse.status.supply`, `evse.status.fault_cause` | no endpoint |
+| `ChargingEnabledUntil` | `evse.limit.charging_enabled_until` | null |
+| `CircuitCapacity` | `evse.limit.configured_current` | no endpoint |
+| `MinimumChargeCurrent`, `MaximumChargeCurrent` | `evse.limit.minimum_charge_current`, `evse.limit.allocated_current` of the one connector | no endpoint |
+| `UserMaximumChargeCurrent` | `evse.limit.user_maximum_charge_current` | not served |
+| `NextChargeStartTime`, `NextChargeTargetTime`, `NextChargeRequiredEnergy`, `NextChargeTargetSoC` | `evse.target.next_start`, `.next_target_time`, `.next_required_energy`, `.next_state_of_charge` | null |
+| `SessionDuration`, `SessionEnergyCharged` | `evse.session.duration`, `evse.energy.session` of the one session | null |
+| `ActivePower`, `Frequency` of `electrical_sensor` | `evse.ac.total_active_power`, `evse.ac.frequency` | null |
+| `CumulativeEnergyImported` of `electrical_sensor` | `evse.energy.lifetime` of the one meter | null |
+| `ActivePower`, `Voltage`, `ActiveCurrent` of `phase` | `evse.ac.active_power`, `evse.ac.voltage`, `evse.ac.current` of the phase | null |
+| `Accuracy` of all sensors | `evse.accuracy.*` of the one meter, by measurement type | the widest range the data model admits |
+| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no endpoint |
 
-Every dynamic mandatory element is `missing` with reason `matter.unmapped.v1`:
-Energy EVSE `State`, `SupplyState`, `FaultState`, `ChargingEnabledUntil`,
-`CircuitCapacity`, `MinimumChargeCurrent`, `MaximumChargeCurrent`,
-`NextChargeStartTime`, `NextChargeTargetTime`, `NextChargeRequiredEnergy`,
-`NextChargeTargetSoC`, `SessionId`, `SessionDuration`, `SessionEnergyCharged`;
-Energy EVSE Mode `SupportedModes`, `CurrentMode`; Power Source `Status`,
-`Order`, `Description`, `EndpointList`; Device Energy Management `EsaType`,
-`EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `Forecast`;
-Electrical Power Measurement `PowerMode`, `NumberOfMeasurementTypes`, `Accuracy`
-with each of its fields, `ActivePower`; Electrical Energy Measurement `Accuracy`
-with each of its fields. Declared, fixed by the data model or the profile: the
-Descriptor values of the root and of every part, every `ClusterRevision`, Energy
-EVSE `FeatureMap` (PREF) and Energy EVSE Mode `FeatureMap` (none).
+`SessionID` and `Forecast` are null. The modes are the two the target declares,
+and `CurrentMode` is `Manual`. No operation sets the mode, so `ChangeToMode`
+refuses the other one and a request for the current one succeeds.
 
-Missing `FeatureMap` values, because a choice is left open: Power Source (one of
-WIRED and BAT), Device Energy Management (PFR is required, PA is described
-elsewhere in the data model), Electrical Power Measurement (at least one of DIRC
-and ALTC), Electrical Energy Measurement (at least one of CUME and PERE) and
-Power Topology (exactly one of NODE, TREE and SET).
+| Write or command | Operation |
+| --- | --- |
+| `EnableCharging` | `evse.operation.set_supply` with `charging_enabled`, the end time, and the minimum and maximum charge current of the request |
+| `Disable` | `evse.operation.set_supply` with `disabled` |
+| `UserMaximumChargeCurrent` | `evse.operation.set_user_maximum_charge_current` |
+| `PowerAdjustRequest`, `CancelPowerAdjustRequest` | `energy.operation.adjust_power` |
 
-A charging station with a missing mandatory row gets no endpoint and the
-projection report names the row. Declared values do not admit a resource that
-has no admitted live element.
+A command succeeds when SemReg reports the value read back, and the attributes
+then show it. A refused one requests no operation and changes no attribute. The
+clock of SemReg counts from 1970 and that of Matter from 2000; the end time is
+converted. An `EnableCharging` without an end time names none.
 
-**Folds and loss.** Connectors fold into the EVSE endpoint (`connector`, source
-`evse.dimension.connector`): the connector qualifier is not retained as an
-endpoint identity. Phases fold into the measurement entries of the Electrical
-Sensor part (`phase`, source `evse.dimension.phase`). Both are declared losses
-named in the projection report; the folded values stay in SemReg, MCP and
-GraphQL.
+**Sign.** Charging is positive in Matter. `evse.ac.total_active_power` and
+`evse.ac.active_power` state no direction today, so `ActivePower` is null on all
+sensors and the report of the bridge names it.
 
-**Unknown in the target.** Every other `evse.*` element, capability and
-operation row is `unknown` (`matter.unmapped.v1`): status, limit and session
-elements, and `evse.operation.set_allocated_current`. The charging-station
-profile has no entry in the accepted composition file yet. Whether `PA`, and
-therefore the Device Energy Management Mode cluster that depends on
-`ControllableEsa`, applies to a charging station is not established by the
-target or the data model.
+**Exact current.** The target takes `evse.ac.current` in milliampere without
+rounding. A finer value is refused and named in the report.
 
-**Level.** Source-side declarations from the pinned data model and the target;
-no hardware run is recorded.
+**Folds and loss.** The connector (`evse.dimension.connector`) folds into the root
+endpoint as a declared identity loss. Its values stay in SemReg, MCP and GraphQL.
+
+**Not mapped.** The target maps no operation for the charging targets, for
+discharging or for the mode, and the profile sends no Energy EVSE event.
+
+The conversions and declared values are those of the
+[Matter target](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/targets/matter-1.6.1-v1.md).
+The evidence is synthetic; no hardware run is recorded.
 
 [L]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json
 [B]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md

@@ -1,7 +1,9 @@
-// Package electricalsensor is the Electrical Sensor profile of Matter 1.6.1
-// for the meter, grid connection and electrical circuit resource kinds.
-// The target maps no transformed row for these kinds, so every dynamic
-// mandatory element is missing with the reason named and nothing is invented.
+// Package electricalsensor holds the Electrical Sensor profiles of Matter 1.6.1
+// for the grid connection and the electrical circuit resource kinds. A meter has
+// no profile of its own: the grid connection it measures carries its energy and
+// its accuracy. The target maps no transformed row for a circuit, so every
+// dynamic mandatory element of that profile is missing with the reason named and
+// nothing is invented.
 package electricalsensor
 
 import "github.com/Project-Helianthus/helianthus-matterreg/targets/pilot"
@@ -15,10 +17,8 @@ const (
 // UnmappedReason is the target's reason for an element with no transformed row.
 const UnmappedReason = "matter.unmapped.v1"
 
-// Kinds returns the resource kinds this profile composes.
-func Kinds() []string {
-	return []string{"resource.meter", "resource.grid_connection", "resource.electrical_circuit"}
-}
+// Kinds returns the resource kinds the profile of a circuit composes.
+func Kinds() []string { return []string{"resource.electrical_circuit"} }
 
 // Requirement is one server cluster of the device type's requirements tree.
 type Requirement struct {
@@ -41,7 +41,7 @@ func Requirements() []Requirement {
 	}
 }
 
-// Rows returns the mandatory attribute rows of the mounted clusters. Dynamic
+// Rows returns the mandatory attribute rows of a circuit. Dynamic
 // rows carry the target's unmapped reason.
 func Rows() []pilot.AttributeRow {
 	var out []pilot.AttributeRow
@@ -57,7 +57,8 @@ func Rows() []pilot.AttributeRow {
 	return out
 }
 
-// MissingRows returns the report names of the mandatory rows with no source.
+// MissingRows returns the report names of the mandatory rows of a circuit with no
+// source.
 func MissingRows() []string {
 	var names []string
 	for _, row := range Rows() {
@@ -68,7 +69,7 @@ func MissingRows() []string {
 	return names
 }
 
-// Folds returns the declared losses: phases become measurement entries of the
+// Folds returns the declared losses of a circuit: phases become measurement entries of the
 // parent endpoint and their values stay in SemReg, MCP and GraphQL.
 func Folds() []pilot.Fold {
 	return []pilot.Fold{{

@@ -1,14 +1,13 @@
 // Package solarpower is the Solar Power profile of Matter 1.6.1 for the
-// inverter and PV system resource kinds. The device type requires a Power
-// Source part and an Electrical Sensor part, both scoped under the one
-// resource root. The target maps no transformed row for these kinds, so every
-// dynamic mandatory element is missing with the reason named and nothing is
-// invented.
+// inverter resource kind. The device type requires a Power Source part and an
+// Electrical Sensor part, both below the one resource root. The first sensor
+// measures the alternating current side; a second one measures the direct current
+// side of an inverter that publishes it.
 package solarpower
 
 import (
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalenergymeasurement"
-	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalpowermeasurement"
+	epm "github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalpowermeasurement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/partrows"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powersource"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powertopology"
@@ -29,11 +28,12 @@ const (
 const (
 	RolePowerSource      = "power_source"
 	RoleElectricalSensor = "electrical_sensor"
+	RoleDirectCurrent    = "electrical_sensor_dc"
 )
 
 // Kinds returns the resource kinds this profile composes.
 func Kinds() []string {
-	return []string{"resource.inverter", "resource.pv_system"}
+	return []string{"resource.inverter"}
 }
 
 // Requirements returns the requirements tree of the device type. Mounted marks
@@ -47,7 +47,7 @@ func Requirements() []partrows.Requirement {
 				{Element: "feature", Name: "WIRED", Conformance: "M", Mounted: true},
 			}},
 			{Element: "server_cluster", ID: 0x001D, Name: "Descriptor", SDKSupplied: true, Mounted: true, Children: []partrows.Requirement{
-				{Element: "feature", Name: "TAGLIST", Conformance: "M", Mounted: true},
+				{Element: "feature", Name: "TAGLIST", Conformance: "M", Note: "the target declares no tag for this part"},
 			}},
 		}},
 		{Element: "device_type", ID: 0x0302, Name: "Temperature Sensor", Conformance: "O"},
@@ -66,55 +66,66 @@ func Requirements() []partrows.Requirement {
 	}
 }
 
-func powerSource() partrows.Cluster {
-	return partrows.Cluster{Table: powersource.Table(), Features: []string{"WIRED"}}
+func subject(dimension string, via ...composition.Hop) partrows.Subject {
+	return partrows.Subject{Pack: "helianthus.pack.pv", Version: "1.0.0", Dimension: dimension, Via: via}
 }
 
-func electricalPower() partrows.Cluster {
-	return partrows.Cluster{
-		Table: electricalpowermeasurement.Table(), Attributes: []string{"Voltage", "ActiveCurrent"},
-		FeatureChoice: "at least one of DIRC and ALTC is required and the device type fixes neither",
-	}
+var (
+	inverter = subject("pv.dimension.inverter")
+	// system is the PV system the inverter belongs to. Its energy is that of the
+	// inverter only where the system has no other inverter.
+	system = subject("pv.dimension.system", composition.Hop{Relation: "pv.relation.system_inverter", Back: true, Sole: true})
+)
+
+func alternating() []composition.AttributeRow {
+	accuracy := partrows.Accuracy{Subject: inverter, Prefix: "pv"}
+	power := epm.Signed(epm.PowerOf(inverter, "pv.ac.aggregate_active_power"), []string{"relation.electrical_supply"}, "relation.storage_coupling")
+	rows := epm.Sensor{
+		Types: []uint16{epm.ActivePower, epm.Voltage, epm.ActiveCurrent, epm.Frequency}, Accuracy: accuracy,
+		Values: []composition.AttributeRow{
+			power, epm.VoltageOf(inverter, "pv.ac.aggregate_voltage"), epm.CurrentOf(inverter, "pv.ac.aggregate_current"),
+			epm.FrequencyOf(inverter, "pv.ac.frequency"),
+		},
+	}.Rows(RoleElectricalSensor)
+	rows = append(rows, electricalenergymeasurement.Rows(RoleElectricalSensor, []string{"EXPE"}, accuracy,
+		electricalenergymeasurement.Total(electricalenergymeasurement.Exported, system, "pv.energy.generated")...)...)
+	return append(rows, powertopology.TreeRows(RoleElectricalSensor)...)
 }
 
-func electricalEnergy() partrows.Cluster {
-	return partrows.Cluster{
-		Table: electricalenergymeasurement.Table(), Features: []string{"EXPE"},
-		FeatureChoice: "EXPE is required; at least one of CUME and PERE is required and the device type fixes neither",
-	}
+func direct() []composition.AttributeRow {
+	rows := epm.Sensor{
+		Direct: true, Types: []uint16{epm.ActivePower, epm.Voltage, epm.ActiveCurrent},
+		Values: []composition.AttributeRow{
+			epm.GeneratedPowerOf(inverter, "pv.dc.aggregate_power"), epm.VoltageOf(inverter, "pv.dc.aggregate_voltage"),
+			epm.CurrentOf(inverter, "pv.dc.aggregate_current"),
+		},
+	}.Rows(RoleDirectCurrent)
+	rows = append(rows, electricalenergymeasurement.Rows(RoleDirectCurrent, []string{"EXPE"}, partrows.Accuracy{},
+		electricalenergymeasurement.Total(electricalenergymeasurement.Exported, inverter, "pv.dc.aggregate_energy")...)...)
+	return append(rows, powertopology.TreeRows(RoleDirectCurrent)...)
 }
 
-func powerTopology() partrows.Cluster {
-	return partrows.Cluster{
-		Table:         powertopology.Table(),
-		FeatureChoice: "exactly one of NODE, TREE and SET is required and nothing fixes which",
-	}
-}
-
-// Parts returns the required parts in their declared geometry, each with its
-// nested clusters, rows and servers.
+// Parts returns the parts in their declared geometry, each with its nested
+// clusters, rows and servers.
 func Parts() []composition.PartSpec {
-	ps, ep, ee, pt := powerSource(), electricalPower(), electricalEnergy(), powerTopology()
-	psRows := partrows.Descriptor(RolePowerSource, PowerSourceDeviceTypeID, PowerSourceDeviceTypeRev, []uint32{0x001D, ps.Table.ClusterID}, true, nil)
-	psRows = append(psRows, ps.Rows(RolePowerSource)...)
-	esRows := partrows.Descriptor(RoleElectricalSensor, ElectricalSensorDeviceTypeID, ElectricalSensorRevision,
-		[]uint32{0x001D, ep.Table.ClusterID, ee.Table.ClusterID, pt.Table.ClusterID}, false, nil)
-	esRows = append(esRows, ep.Rows(RoleElectricalSensor)...)
-	esRows = append(esRows, ee.Rows(RoleElectricalSensor)...)
-	esRows = append(esRows, pt.Rows(RoleElectricalSensor)...)
+	sensor := func(role string, tag int, rows []composition.AttributeRow) composition.PartSpec {
+		return partrows.Part(role, ElectricalSensorDeviceTypeID, ElectricalSensorRevision, tag, rows,
+			epm.Table(), electricalenergymeasurement.Table(), powertopology.Table())
+	}
+	dc := sensor(RoleDirectCurrent, 2, direct())
+	dc.Optional = true
 	return []composition.PartSpec{
-		{Role: RolePowerSource, DeviceTypeID: PowerSourceDeviceTypeID, Revision: PowerSourceDeviceTypeRev, Count: 1,
-			Attributes: psRows, Servers: partrows.Servers(ps.Table)},
-		{Role: RoleElectricalSensor, DeviceTypeID: ElectricalSensorDeviceTypeID, Revision: ElectricalSensorRevision, Count: 1,
-			Attributes: esRows, Servers: partrows.Servers(ep.Table, ee.Table, pt.Table)},
+		partrows.Part(RolePowerSource, PowerSourceDeviceTypeID, PowerSourceDeviceTypeRev, 0,
+			powersource.WiredRows(RolePowerSource, true, "Solar"), powersource.Table()),
+		sensor(RoleElectricalSensor, 1, alternating()), dc,
 	}
 }
 
-// Rows returns the mandatory rows of the root endpoint: the Descriptor values
-// the profile fixes. The device type has no other server cluster at the root.
+// Rows returns the rows of the root endpoint: the Descriptor values the profile
+// fixes. The device type has no other server cluster at the root.
 func Rows() []composition.AttributeRow {
-	return partrows.Descriptor("", DeviceTypeID, DeviceTypeRevision, []uint32{0x001D},
-		false, []string{RolePowerSource, RoleElectricalSensor})
+	return append(partrows.Descriptor("", DeviceTypeID, DeviceTypeRevision, []uint32{0x001D},
+		false, []string{RolePowerSource, RoleElectricalSensor, RoleDirectCurrent}), partrows.Ordinal(""))
 }
 
 // MissingRows returns the report names of the mandatory rows with no source.
@@ -122,18 +133,17 @@ func MissingRows() []string {
 	return partrows.Missing(Rows(), Parts())
 }
 
-// Folds returns the declared losses: DC inputs and phases become measurement
-// entries of the parent endpoint and their values stay in SemReg, MCP and
-// GraphQL.
+// Folds returns the declared losses: the aggregate values of the inverter stand
+// for its DC inputs and phases, whose own values stay in SemReg, MCP and GraphQL.
 func Folds() []composition.Fold {
 	return []composition.Fold{
 		{
 			Name: "dc_input", Kind: "identity", SourceItems: []string{"pv.dimension.input"}, Declared: true,
-			Description: "DC inputs fold into measurement entries of the parent endpoint; the input qualifier is not retained as an endpoint identity",
+			Description: "DC inputs fold into the aggregate values of the direct current sensor; the input qualifier is not retained as an endpoint identity",
 		},
 		{
 			Name: "phase", Kind: "identity", SourceItems: []string{"pv.dimension.phase"}, Declared: true,
-			Description: "phases fold into measurement entries of the parent endpoint; the phase qualifier is not retained as an endpoint identity",
+			Description: "phases fold into the aggregate values of the alternating current sensor; the phase qualifier is not retained as an endpoint identity",
 		},
 	}
 }

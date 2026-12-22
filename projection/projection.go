@@ -142,6 +142,92 @@ func Ledger() ([]projection.RequestedItem, []projection.ProjectionDisposition) {
 // evse.ac.current, that the Matter 1.6.1 target maps.
 var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
 	projection.ItemFact: {
+		"evse.ac.active_power",
+		"evse.ac.frequency",
+		"evse.ac.total_active_power",
+		"evse.ac.voltage",
+		"evse.accuracy.measured",
+		"evse.accuracy.measured_maximum_active_current",
+		"evse.accuracy.measured_maximum_active_power",
+		"evse.accuracy.measured_minimum_active_current",
+		"evse.accuracy.measured_minimum_active_power",
+		"evse.accuracy.range_maximum_active_current",
+		"evse.accuracy.range_maximum_active_power",
+		"evse.accuracy.range_minimum_active_current",
+		"evse.accuracy.range_minimum_active_power",
+		"evse.accuracy.ratio_maximum",
+		"evse.energy.lifetime",
+		"evse.energy.session",
+		"evse.limit.allocated_current",
+		"evse.limit.charging_enabled_until",
+		"evse.limit.configured_current",
+		"evse.limit.minimum_charge_current",
+		"evse.limit.user_maximum_charge_current",
+		"evse.session.duration",
+		"evse.status.fault_cause",
+		"evse.status.state",
+		"evse.status.supply",
+		"evse.target.next_required_energy",
+		"evse.target.next_start",
+		"evse.target.next_state_of_charge",
+		"evse.target.next_target_time",
+		"infrastructure.ac.active_power",
+		"infrastructure.ac.current",
+		"infrastructure.ac.frequency",
+		"infrastructure.ac.voltage",
+		"infrastructure.accuracy.measured",
+		"infrastructure.accuracy.measured_maximum_active_current",
+		"infrastructure.accuracy.measured_maximum_active_power",
+		"infrastructure.accuracy.measured_minimum_active_current",
+		"infrastructure.accuracy.measured_minimum_active_power",
+		"infrastructure.accuracy.range_maximum_active_current",
+		"infrastructure.accuracy.range_maximum_active_power",
+		"infrastructure.accuracy.range_minimum_active_current",
+		"infrastructure.accuracy.range_minimum_active_power",
+		"infrastructure.accuracy.ratio_maximum",
+		"infrastructure.energy.export",
+		"infrastructure.energy.import",
+		"infrastructure.power.pcc",
+		"pv.ac.aggregate_active_power",
+		"pv.ac.aggregate_current",
+		"pv.ac.aggregate_voltage",
+		"pv.ac.frequency",
+		"pv.accuracy.measured",
+		"pv.accuracy.measured_maximum_active_current",
+		"pv.accuracy.measured_maximum_active_power",
+		"pv.accuracy.measured_minimum_active_current",
+		"pv.accuracy.measured_minimum_active_power",
+		"pv.accuracy.range_maximum_active_current",
+		"pv.accuracy.range_maximum_active_power",
+		"pv.accuracy.range_minimum_active_current",
+		"pv.accuracy.range_minimum_active_power",
+		"pv.accuracy.ratio_maximum",
+		"pv.dc.aggregate_current",
+		"pv.dc.aggregate_energy",
+		"pv.dc.aggregate_power",
+		"pv.dc.aggregate_voltage",
+		"pv.energy.generated",
+		"storage.accuracy.measured",
+		"storage.accuracy.measured_maximum_active_current",
+		"storage.accuracy.measured_maximum_active_power",
+		"storage.accuracy.measured_minimum_active_current",
+		"storage.accuracy.measured_minimum_active_power",
+		"storage.accuracy.range_maximum_active_current",
+		"storage.accuracy.range_maximum_active_power",
+		"storage.accuracy.range_minimum_active_current",
+		"storage.accuracy.range_minimum_active_power",
+		"storage.accuracy.ratio_maximum",
+		"storage.energy.charged",
+		"storage.energy.discharged",
+		"storage.interface.ac_power",
+		"storage.pack.current",
+		"storage.pack.power",
+		"storage.pack.voltage",
+		"storage.state.soc",
+		"storage.status.charge_faults",
+		"storage.status.charge_level",
+		"storage.status.faults",
+		"storage.status.replacement_needed",
 		"thermal.dhw.boost_state",
 		"thermal.dhw.heat_demand",
 		"thermal.dhw.heater_types",
@@ -186,6 +272,8 @@ var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
 		"thermal.status.pump_running",
 	},
 	projection.ItemOperation: {
+		"evse.operation.set_supply",
+		"evse.operation.set_user_maximum_charge_current",
 		"thermal.operation.set_dhw_boost",
 		"thermal.operation.set_dhw_mode",
 		"thermal.operation.set_dhw_temperature",
@@ -202,20 +290,29 @@ var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
 	},
 }
 
+// uncarried161 holds the further mapped items, of the cooling of a zone, that no
+// endpoint profile carries yet.
+var uncarried161 = map[projection.ItemKind][]semreg.DefinitionID{
+	projection.ItemFact:      {"thermal.limit.minimum_setpoint_deadband", "thermal.mode.zone_cooling"},
+	projection.ItemOperation: {"thermal.operation.set_zone_cooling_mode"},
+}
+
 // Ledger161 is the ledger of the Matter 1.6.1 target. An item the target maps
-// is withheld here with the target's reason: the endpoint profiles carry it,
-// and the document of this projection holds the EVSE current alone. Every
-// other row is the row of Ledger.
+// is withheld here with the target's reason: the document of this projection holds
+// the EVSE current alone. Every other row is the row of Ledger.
 func Ledger161() ([]projection.RequestedItem, []projection.ProjectionDisposition) {
 	requested, dispositions := Ledger()
 	for i, item := range requested {
-		if !slices.Contains(mapped161[item.Kind], item.ItemID) {
+		description := "the endpoint profiles carry the item; this document does not"
+		if slices.Contains(uncarried161[item.Kind], item.ItemID) {
+			description = "neither an endpoint profile nor this document carries the item"
+		} else if !slices.Contains(mapped161[item.Kind], item.ItemID) {
 			continue
 		}
 		reason := semreg.DefinitionID("matter.cited_conversion.v1")
 		dispositions[i].Outcome = projection.ProjectionWithheld
 		dispositions[i].Reason = &reason
-		dispositions[i].Loss[0].Description = "the endpoint profiles carry the item; this document does not"
+		dispositions[i].Loss[0].Description = description
 	}
 	return requested, dispositions
 }

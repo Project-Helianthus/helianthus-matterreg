@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,14 +101,34 @@ func classifyFed(profile composition.Profile, admitted fed, known func(Selector)
 	if err := fill(root, servers, profile.Attributes, admitted, known); err != nil {
 		return nil, err
 	}
-	for _, part := range profile.Parts {
+	if root.Children, err = classifyParts(profile.Parts, admitted, known); err != nil {
+		return nil, err
+	}
+	return root, nil
+}
+
+// classifyParts leaves out a part that depends on a fact no resource publishes.
+func classifyParts(parts []composition.PartSpec, admitted fed, known func(Selector) (any, bool)) ([]*partRows, error) {
+	var out []*partRows
+	for _, part := range parts {
+		if part.Each != nil || (part.Optional && !fedPart(part, admitted)) {
+			continue
+		}
 		child, err := classifyPart(part, admitted, known)
 		if err != nil {
 			return nil, err
 		}
-		root.Children = append(root.Children, child)
+		out = append(out, child)
 	}
-	return root, nil
+	return out, nil
+}
+
+// fedPart reports whether an admitted fact of the part's own resource feeds one of
+// its rows.
+func fedPart(part composition.PartSpec, admitted fed) bool {
+	return slices.ContainsFunc(part.Attributes, func(row composition.AttributeRow) bool {
+		return row.Origin == composition.OriginSemreg && len(row.Via) == 0 && admitted(selectorOf(part.Role, row), row.Element)
+	})
 }
 
 func classifyPart(part composition.PartSpec, admitted fed, known func(Selector) (any, bool)) (*partRows, error) {
@@ -122,14 +143,9 @@ func classifyPart(part composition.PartSpec, admitted fed, known func(Selector) 
 	if err := fill(node, servers, part.Attributes, admitted, known); err != nil {
 		return nil, err
 	}
-	for _, child := range part.Children {
-		c, err := classifyPart(child, admitted, known)
-		if err != nil {
-			return nil, err
-		}
-		node.Children = append(node.Children, c)
-	}
-	return node, nil
+	children, err := classifyParts(part.Children, admitted, known)
+	node.Children = children
+	return node, err
 }
 
 func rootIdentity(rows []composition.AttributeRow) (uint32, []uint32, error) {
@@ -285,8 +301,10 @@ func placeTags(p *partRows, row composition.AttributeRow) error {
 }
 
 // placeFields places an attribute built from its fields. Its mandatory fields
-// need a source each; without one a mandatory attribute is missing and an
-// optional one is not served. An optional field without a source is left out.
+// need a source each, a fact or a declared value; without one a mandatory
+// attribute is missing and an optional one is not served. An optional field
+// without a source is left out. A field whose element is not admitted has its
+// declared value alone, whatever the resource's facts state.
 func placeFields(p *partRows, row composition.AttributeRow, fields []composition.AttributeRow, admitted fed) error {
 	if len(fields) == 0 {
 		return fmt.Errorf("%s is built from its fields and has no field row", row.ReportName())
@@ -299,6 +317,9 @@ func placeFields(p *partRows, row composition.AttributeRow, fields []composition
 		switch {
 		case field.Origin == composition.OriginDeclared,
 			field.Origin == composition.OriginSemreg && admitted(selector, field.Element):
+			dynamic.Fields = append(dynamic.Fields, field)
+		case field.Origin == composition.OriginSemreg && field.Declared != nil:
+			field.Origin = composition.OriginDeclared
 			dynamic.Fields = append(dynamic.Fields, field)
 		case field.Mandatory:
 			missing = append(missing, field.ReportName())
@@ -455,6 +476,7 @@ func resolve(row dynamicRow, values map[Selector]Value) (any, bool, error) {
 			switch {
 			case ok && !value.Null:
 				member = value.Value
+			case member != nil:
 			case field.Nullable:
 				member = nil
 			case field.Mandatory:

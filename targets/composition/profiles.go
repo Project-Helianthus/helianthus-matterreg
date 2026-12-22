@@ -124,6 +124,29 @@ type ServerRow struct {
 	Revision  uint32
 }
 
+// Hop is one step from a resource to another one along the instances of one
+// relation definition: from its first end to its second, or back. With Sole the
+// resource reached must have no other instance of that definition.
+type Hop struct {
+	Relation string
+	Back     bool
+	Sole     bool
+}
+
+// Sign tells how the sign of a source is taken to that of the attribute, in which
+// import is positive. A fact whose sign reference is one of the relations of
+// Import stays, one with a relation of Export is negated, and any other fact has
+// no usable value.
+type Sign struct{ Import, Export []string }
+
+// Each makes one part of every resource of Kind that the resource of the profile
+// contains. Where it contains none, they are those at the end of Path. Every hop
+// of the path but the last must lead to exactly one resource.
+type Each struct {
+	Kind string
+	Path []Hop
+}
+
 // AttributeRow is one typed attribute source, or the source of one member of a
 // list or structure attribute.
 //
@@ -144,7 +167,11 @@ type ServerRow struct {
 //   - Qualifiers: further dimensions the fact key must carry.
 //   - Round: the value is taken to the nearest step, a tie to the even one, and
 //     refused outside these bounds. Without it only an exact value is encoded.
-//   - Declared: the value that stands in where the resource publishes no fact.
+//   - Declared: the value that stands in where the resource publishes no fact. A
+//     member of a structure also has it where the fact has no usable value.
+//   - Via: the row is fed by the one resource at the end of these hops from the
+//     resource of the profile. With none or several, no fact is published.
+//   - Sign: see the type.
 //   - Absent: AbsentNull makes the attribute null in that case.
 //   - WithFeature: the attribute is served only with one of these FeatureMap bits.
 //   - Limit and Record: see the types.
@@ -193,6 +220,8 @@ type AttributeRow struct {
 	Each        string
 	Maximum     int
 	Zone        string
+	Via         []Hop
+	Sign        *Sign
 	Features    []FeatureRule
 	Require     uint32
 }
@@ -211,11 +240,17 @@ func (r AttributeRow) ReportName() string {
 }
 
 // PartSpec is one composed part and the rows that belong to it.
+//
+// An Optional part is there only while the resource itself publishes a fact of
+// one of its rows. A part with Each is there once for every such resource that
+// publishes one, whose own facts then feed its rows. It has no parts of its own.
 type PartSpec struct {
 	Role         string
 	DeviceTypeID uint32
 	Revision     uint32
 	Count        int
+	Optional     bool
+	Each         *Each
 	Children     []PartSpec
 	Attributes   []AttributeRow
 	Servers      []ServerRow
@@ -431,6 +466,10 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 		out[i].Round = clonePointer(rows[i].Round)
 		out[i].Limit = clonePointer(rows[i].Limit)
 		out[i].Record = clonePointer(rows[i].Record)
+		out[i].Via = slices.Clone(rows[i].Via)
+		if sign := rows[i].Sign; sign != nil {
+			out[i].Sign = &Sign{Import: slices.Clone(sign.Import), Export: slices.Clone(sign.Export)}
+		}
 		out[i].Entries = slices.Clone(rows[i].Entries)
 		for j := range out[i].Entries {
 			out[i].Entries[j].Symbols = slices.Clone(rows[i].Entries[j].Symbols)
@@ -451,6 +490,9 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 func cloneParts(parts []PartSpec) []PartSpec {
 	out := append([]PartSpec(nil), parts...)
 	for i := range out {
+		if each := parts[i].Each; each != nil {
+			out[i].Each = &Each{Kind: each.Kind, Path: slices.Clone(each.Path)}
+		}
 		out[i].Children = cloneParts(parts[i].Children)
 		out[i].Attributes = cloneAttributes(parts[i].Attributes)
 		out[i].Servers = append([]ServerRow(nil), parts[i].Servers...)

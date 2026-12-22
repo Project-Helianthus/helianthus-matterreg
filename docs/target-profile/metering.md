@@ -251,45 +251,46 @@ production profile, conformance, certification or interoperability is establishe
 Production admission remains denied. Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
-## Electrical Sensor profile for meters, grid connections and circuits
+## Electrical Sensor profile for grid connections
 
-The kinds `resource.meter`, `resource.grid_connection` and
-`resource.electrical_circuit` compose the Electrical Sensor device type
-(`0x0510`, revision 1). The cluster tables are under `targets/clusters/`
-(Power Source `0x002F`, Electrical Power Measurement `0x0090`, Electrical
-Energy Measurement `0x0091`, Power Topology `0x009C`, Device Energy Management
-`0x0098`) and the profile is `targets/clusters/electricalsensor/`.
+`resource.grid_connection` composes as Electrical Sensor `0x0510` (revision 1).
+The profile is in `targets/clusters/electricalsensor/connection.go`. The meter
+that measures the connection has no endpoint of its own: its energy and accuracy
+are those of the connection.
 
-**Required clusters.** Descriptor is supplied by the SDK. Power Topology is
-mandatory. At least one of Electrical Power Measurement and Electrical Energy
-Measurement is required; the profile mounts Electrical Power Measurement, as the
-pilot does. The device type has no nested device-type requirement.
+| Placement | Mounted clusters and features |
+| --- | --- |
+| root | Electrical Power Measurement with ALTC; Electrical Energy Measurement with IMPE, EXPE and CUME; Power Topology with TREE |
+| `phase`, one for each phase that publishes a value | Electrical Power Measurement with ALTC; Power Topology with TREE |
 
-**Mandatory elements.** The 1.6.1 target maps one attribute: `evse.ac.current`
-to Electrical Power Measurement `ActiveCurrent` (exact multiply by 1000, integral
-result required, otherwise reported and never rounded). It belongs to the EVSE
-phase, not to these kinds, so none of the three kinds has a transformed row.
+The phases are the `resource.phase` resources that the connection contains. Where
+it contains none, they are those that `infrastructure.relation.circuit_phase`
+gives for the circuit behind the connection, reached through
+`infrastructure.relation.grid_connection_feeder` and
+`infrastructure.relation.feeder_circuit`. With several feeders or circuits no
+phase is published.
 
-| Element | Origin | Reason |
+| Attribute | Element | Without a fact |
 | --- | --- | --- |
-| Descriptor `DeviceTypeList`, `ServerList`, `ClientList`, `PartsList`, `FeatureMap`, `ClusterRevision` | declared | fixed by the device type and the mounted set |
-| Power Topology `ClusterRevision`; Electrical Power Measurement `ClusterRevision` | declared | fixed by the data model |
-| Power Topology `FeatureMap` | missing | exactly one of NODE, TREE and SET is required and nothing fixes which |
-| Electrical Power Measurement `FeatureMap` | missing | at least one of DIRC and ALTC is required and nothing fixes which |
-| Electrical Power Measurement `PowerMode`, `NumberOfMeasurementTypes`, `Accuracy` and each of its fields, `ActivePower` | missing | `matter.unmapped.v1`: the target has no transformed row; no default or derived value is created |
+| `ActivePower`, `Frequency` | `infrastructure.power.pcc`, `infrastructure.ac.frequency` | null |
+| `CumulativeEnergyImported`, `CumulativeEnergyExported` | `infrastructure.energy.import`, `infrastructure.energy.export` of the one meter | null |
+| `ActivePower`, `Voltage`, `ActiveCurrent` of `phase` | `infrastructure.ac.active_power`, `infrastructure.ac.voltage`, `infrastructure.ac.current` of the phase | null |
+| `Accuracy` | `infrastructure.accuracy.*` of the one meter, by measurement type | the widest range the data model admits |
 
-A resource of these kinds with a missing mandatory row gets no endpoint and the
-projection report names the row. Declared values satisfy completeness but do not
-admit a resource that has no admitted live element.
+**Sign.** Import is positive in Matter. `infrastructure.power.pcc` and
+`infrastructure.ac.active_power` state no direction today, so both attributes are
+null and the report of the bridge names them.
 
-**Fold and loss.** Phases fold into measurement entries of their parent
-endpoint. The fold is a declared identity loss; the phase values stay in SemReg,
-MCP and GraphQL.
+**Fold and loss.** The meter (`infrastructure.dimension.meter`) folds into the
+endpoint of the connection as a declared identity loss.
 
-**Unknown in the target.** Every other `infrastructure.*` fact, capability and
-operation row is `unknown` (`matter.unmapped.v1`); Electrical Energy Measurement,
-Device Energy Management and Power Source have no mapped attribute or command,
-so their tables carry no encoder, inverse encoder or SemReg operation.
+## Electrical Sensor profile for circuits
 
-**Level.** These are source-side declarations from the pinned data model and the
-target; no hardware run is recorded.
+`resource.electrical_circuit` has the profile
+`targets/clusters/electricalsensor/profile.go`. The target maps no value for a
+circuit, so the measurement features, the accuracy and `ActivePower` have no
+source. A circuit gets no endpoint, and the report names the missing rows.
+
+The conversions and declared values are those of the
+[Matter target](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/targets/matter-1.6.1-v1.md).
+The evidence is synthetic; no hardware run is recorded.

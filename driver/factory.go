@@ -279,15 +279,22 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 // installation hierarchy. lens.thermal serves the energy and hydraulic planes,
 // with the energy facts of the heat generators and the ratings of the pumps.
 // lens.provenance serves the time zone of the unit of a meter, from which the
-// start of the metered day follows.
+// start of the metered day follows. lens.energy_flow serves the electrical values
+// of inverters, packs, chargers and grid connections with the relations to their
+// meters, and lens.equipment_composition their states and faults. The roots of
+// these two do not lead to every such device, so they are also read from each
+// device they have not reached.
 func joinedLenses() []graph.LensRequest {
-	request := func(lens semreg.DefinitionID) graph.LensRequest {
+	request := func(lens semreg.DefinitionID, entry graph.EntryKind, depth int) graph.LensRequest {
 		return graph.LensRequest{
-			Lens: lens, Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
-			Direction: graph.DirectionBoth, Depth: 8, PageSize: 50,
+			Lens: lens, Entry: graph.EntryPoint{Kind: entry}, Direction: graph.DirectionBoth, Depth: depth, PageSize: 50,
 		}
 	}
-	return []graph.LensRequest{request("lens.thermal"), request("lens.provenance")}
+	return []graph.LensRequest{
+		request("lens.thermal", graph.EntryLensRoots, 8), request("lens.provenance", graph.EntryLensRoots, 8),
+		request("lens.energy_flow", graph.EntryLensRoots, 16), request("lens.energy_flow", graph.EntryResource, 16),
+		request("lens.equipment_composition", graph.EntryLensRoots, 8), request("lens.equipment_composition", graph.EntryResource, 8),
+	}
 }
 
 // networkOf reads the network options from the claims after the store claim.

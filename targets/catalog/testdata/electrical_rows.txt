@@ -1,0 +1,495 @@
+resource.inverter
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0017","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared ["power_source","electrical_sensor","electrical_sensor_dc"]
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = ordinal 7
+ part power_source
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0011","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x002F"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  002F/FFFC Power Source.FeatureMap = declared 1
+  002F/FFFD Power Source.ClusterRevision = declared 3
+  002F/0000 Power Source.Status < helianthus.pack.equipment@1.0.0 equipment.power.source_status [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.source_status.active":1,"equipment.power.source_status.standby":2,"equipment.power.source_status.unavailable":3,"equipment.power.source_status.unspecified":0}
+  002F/0001 Power Source.Order < helianthus.pack.equipment@1.0.0 equipment.power.source_order [equipment.dimension.unit] count else 0 own=true round={"Minimum":0,"Maximum":255}
+  002F/0002 Power Source.Description < helianthus.pack.equipment@1.0.0 equipment.power.source_description [equipment.dimension.unit] text else "Solar" own=true round={"Minimum":0,"Maximum":60}
+  002F/001F Power Source.EndpointList = endpoints
+  002F/0005 Power Source.WiredCurrentType < helianthus.pack.equipment@1.0.0 equipment.power.wired_current_type [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.wired_current_type.ac":0,"equipment.power.wired_current_type.dc":1}
+ part electrical_sensor
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 1
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = declared [{"MfgCode":null,"NamespaceId":7,"Tag":1}]
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 2
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 4
+  0090/0002 Electrical Power Measurement.Accuracy = fields
+  0090/0002 Electrical Power Measurement.Accuracy[0].MeasurementType = declared 5
+  0090/0002 Electrical Power Measurement.Accuracy[0].Measured < helianthus.pack.pv@1.0.0 pv.accuracy.measured [pv.dimension.inverter] boolean else false own=true qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].MinMeasuredValue < helianthus.pack.pv@1.0.0 pv.accuracy.measured_minimum_active_power [pv.dimension.inverter] watt_to_milliwatt else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].MaxMeasuredValue < helianthus.pack.pv@1.0.0 pv.accuracy.measured_maximum_active_power [pv.dimension.inverter] watt_to_milliwatt else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMin < helianthus.pack.pv@1.0.0 pv.accuracy.range_minimum_active_power [pv.dimension.inverter] watt_to_milliwatt else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMax < helianthus.pack.pv@1.0.0 pv.accuracy.range_maximum_active_power [pv.dimension.inverter] watt_to_milliwatt else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].PercentMax < helianthus.pack.pv@1.0.0 pv.accuracy.ratio_maximum [pv.dimension.inverter] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[1].MeasurementType = declared 1
+  0090/0002 Electrical Power Measurement.Accuracy[1].Measured < helianthus.pack.pv@1.0.0 pv.accuracy.measured [pv.dimension.inverter] boolean else false own=true qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"voltage"}]
+  0090/0002 Electrical Power Measurement.Accuracy[1].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].PercentMax < helianthus.pack.pv@1.0.0 pv.accuracy.ratio_maximum [pv.dimension.inverter] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"voltage"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].MeasurementType = declared 2
+  0090/0002 Electrical Power Measurement.Accuracy[2].Measured < helianthus.pack.pv@1.0.0 pv.accuracy.measured [pv.dimension.inverter] boolean else false own=true qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].MinMeasuredValue < helianthus.pack.pv@1.0.0 pv.accuracy.measured_minimum_active_current [pv.dimension.inverter] ampere_to_milliampere else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].MaxMeasuredValue < helianthus.pack.pv@1.0.0 pv.accuracy.measured_maximum_active_current [pv.dimension.inverter] ampere_to_milliampere else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMin < helianthus.pack.pv@1.0.0 pv.accuracy.range_minimum_active_current [pv.dimension.inverter] ampere_to_milliampere else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMax < helianthus.pack.pv@1.0.0 pv.accuracy.range_maximum_active_current [pv.dimension.inverter] ampere_to_milliampere else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].PercentMax < helianthus.pack.pv@1.0.0 pv.accuracy.ratio_maximum [pv.dimension.inverter] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[3].MeasurementType = declared 11
+  0090/0002 Electrical Power Measurement.Accuracy[3].Measured < helianthus.pack.pv@1.0.0 pv.accuracy.measured [pv.dimension.inverter] boolean else false own=true qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"frequency"}]
+  0090/0002 Electrical Power Measurement.Accuracy[3].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[3].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[3].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[3].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[3].AccuracyRanges[0].PercentMax < helianthus.pack.pv@1.0.0 pv.accuracy.ratio_maximum [pv.dimension.inverter] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"frequency"}]
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.pv@1.0.0 pv.ac.aggregate_active_power [pv.dimension.inverter] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["relation.electrical_supply"],"Export":["relation.storage_coupling"]}
+  0090/0004 Electrical Power Measurement.Voltage < helianthus.pack.pv@1.0.0 pv.ac.aggregate_voltage [pv.dimension.inverter] volt_to_millivolt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/0005 Electrical Power Measurement.ActiveCurrent < helianthus.pack.pv@1.0.0 pv.ac.aggregate_current [pv.dimension.inverter] ampere_to_milliampere own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/000E Electrical Power Measurement.Frequency < helianthus.pack.pv@1.0.0 pv.ac.frequency [pv.dimension.inverter] hertz_to_millihertz own=true absent="null" round={"Minimum":0,"Maximum":1000000}
+  0091/FFFC Electrical Energy Measurement.FeatureMap = declared 6
+  0091/FFFD Electrical Energy Measurement.ClusterRevision = declared 2
+  0091/0000 Electrical Energy Measurement.Accuracy = fields
+  0091/0000 Electrical Energy Measurement.Accuracy.MeasurementType = declared 14
+  0091/0000 Electrical Energy Measurement.Accuracy.Measured < helianthus.pack.pv@1.0.0 pv.accuracy.measured [pv.dimension.inverter] boolean else false own=true qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"electrical_energy"}]
+  0091/0000 Electrical Energy Measurement.Accuracy.MinMeasuredValue = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.MaxMeasuredValue = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMin = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].PercentMax < helianthus.pack.pv@1.0.0 pv.accuracy.ratio_maximum [pv.dimension.inverter] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"pv.dimension.measurement_type","Value":"electrical_energy"}]
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported = fields absent="null"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.Energy < helianthus.pack.pv@1.0.0 pv.energy.generated [pv.dimension.system] joule_to_milliwatt_hour round={"Minimum":0,"Maximum":4611686018427387904} via="pv.relation.system_inverter back sole"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.EndTimestamp < helianthus.pack.pv@1.0.0 pv.energy.generated [pv.dimension.system] observation_time via="pv.relation.system_inverter back sole"
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+ part electrical_sensor_dc optional
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 1
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = declared [{"MfgCode":null,"NamespaceId":7,"Tag":2}]
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 1
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 1
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 3
+  0090/0002 Electrical Power Measurement.Accuracy = declared [{"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":-4611686018427387904}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":5,"MinMeasuredValue":-4611686018427387904},{"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":-4611686018427387904}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":1,"MinMeasuredValue":-4611686018427387904},{"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":-4611686018427387904}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":2,"MinMeasuredValue":-4611686018427387904}]
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.pv@1.0.0 pv.dc.aggregate_power [pv.dimension.inverter] watt_to_negated_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/0004 Electrical Power Measurement.Voltage < helianthus.pack.pv@1.0.0 pv.dc.aggregate_voltage [pv.dimension.inverter] volt_to_millivolt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/0005 Electrical Power Measurement.ActiveCurrent < helianthus.pack.pv@1.0.0 pv.dc.aggregate_current [pv.dimension.inverter] ampere_to_milliampere own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0091/FFFC Electrical Energy Measurement.FeatureMap = declared 6
+  0091/FFFD Electrical Energy Measurement.ClusterRevision = declared 2
+  0091/0000 Electrical Energy Measurement.Accuracy = declared {"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":0}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":14,"MinMeasuredValue":0}
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported = fields absent="null"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.Energy < helianthus.pack.pv@1.0.0 pv.dc.aggregate_energy [pv.dimension.inverter] joule_to_milliwatt_hour own=true round={"Minimum":0,"Maximum":4611686018427387904}
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.EndTimestamp < helianthus.pack.pv@1.0.0 pv.dc.aggregate_energy [pv.dimension.inverter] observation_time own=true
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+resource.battery_pack
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0018","revision":2}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared ["power_source_1","power_source_2","electrical_sensor_1","electrical_sensor_2","device_energy_management"]
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = ordinal 7
+ part power_source_1
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0011","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x002F"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 1
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = declared [{"MfgCode":null,"NamespaceId":7,"Tag":1}]
+  002F/FFFC Power Source.FeatureMap = declared 1
+  002F/FFFD Power Source.ClusterRevision = declared 3
+  002F/0000 Power Source.Status = declared 0
+  002F/0001 Power Source.Order = declared 0
+  002F/0002 Power Source.Description = declared "Mains"
+  002F/001F Power Source.EndpointList = endpoints
+  002F/0005 Power Source.WiredCurrentType < helianthus.pack.equipment@1.0.0 equipment.power.wired_current_type [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.wired_current_type.ac":0,"equipment.power.wired_current_type.dc":1}
+ part power_source_2
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0011","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x002F"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 1
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = declared [{"MfgCode":null,"NamespaceId":7,"Tag":2}]
+  002F/FFFC Power Source.FeatureMap = declared 6
+  002F/FFFD Power Source.ClusterRevision = declared 3
+  002F/0000 Power Source.Status < helianthus.pack.equipment@1.0.0 equipment.power.source_status [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.source_status.active":1,"equipment.power.source_status.standby":2,"equipment.power.source_status.unavailable":3,"equipment.power.source_status.unspecified":0}
+  002F/0001 Power Source.Order < helianthus.pack.equipment@1.0.0 equipment.power.source_order [equipment.dimension.unit] count else 1 own=true round={"Minimum":0,"Maximum":255}
+  002F/0002 Power Source.Description < helianthus.pack.equipment@1.0.0 equipment.power.source_description [equipment.dimension.unit] text else "Battery" own=true round={"Minimum":0,"Maximum":60}
+  002F/001F Power Source.EndpointList = endpoints
+  002F/000B Power Source.BatVoltage < helianthus.pack.equipment@1.0.0 equipment.power.battery_voltage [equipment.dimension.unit] volt_to_millivolt own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
+  002F/000C Power Source.BatPercentRemaining < helianthus.pack.storage@1.1.0 storage.state.soc [storage.dimension.pack] ratio_to_half_percent own=true absent="null" round={"Minimum":0,"Maximum":200}
+  002F/000D Power Source.BatTimeRemaining < helianthus.pack.equipment@1.0.0 equipment.power.battery_time_remaining [equipment.dimension.unit] second own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
+  002F/000E Power Source.BatChargeLevel < helianthus.pack.storage@1.1.0 storage.status.charge_level [storage.dimension.pack] symbol_to_enum own=true symbols={"storage.status.charge_level.critical":2,"storage.status.charge_level.ok":0,"storage.status.charge_level.warning":1}
+  002F/000F Power Source.BatReplacementNeeded < helianthus.pack.storage@1.1.0 storage.status.replacement_needed [storage.dimension.pack] boolean own=true
+  002F/0010 Power Source.BatReplaceability < helianthus.pack.equipment@1.0.0 equipment.power.battery_replaceability [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.battery_replaceability.factory_replaceable":3,"equipment.power.battery_replaceability.not_replaceable":1,"equipment.power.battery_replaceability.unspecified":0,"equipment.power.battery_replaceability.user_replaceable":2}
+  002F/0012 Power Source.ActiveBatFaults < helianthus.pack.storage@1.1.0 storage.status.faults [storage.dimension.pack] symbols_to_entries own=true entries=[{"Symbols":["storage.status.faults.unspecified"],"Value":0},{"Symbols":["storage.status.faults.over_temperature"],"Value":1},{"Symbols":["storage.status.faults.under_temperature"],"Value":2}]
+  002F/0018 Power Source.BatCapacity < helianthus.pack.equipment@1.0.0 equipment.power.battery_capacity [equipment.dimension.unit] ampere_hour_to_milliampere_hour own=true round={"Minimum":0,"Maximum":4294967295}
+  002F/001A Power Source.BatChargeState < helianthus.pack.equipment@1.0.0 equipment.power.battery_charge_state [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.battery_charge_state.charging":1,"equipment.power.battery_charge_state.full":2,"equipment.power.battery_charge_state.not_charging":3,"equipment.power.battery_charge_state.unknown":0}
+  002F/001B Power Source.BatTimeToFullCharge < helianthus.pack.equipment@1.0.0 equipment.power.battery_time_to_full [equipment.dimension.unit] second own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
+  002F/001C Power Source.BatFunctionalWhileCharging < helianthus.pack.equipment@1.0.0 equipment.power.battery_functional_while_charging [equipment.dimension.unit] boolean else true own=true
+  002F/001D Power Source.BatChargingCurrent < helianthus.pack.equipment@1.0.0 equipment.power.battery_charging_current [equipment.dimension.unit] ampere_to_milliampere own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
+  002F/001E Power Source.ActiveBatChargeFaults < helianthus.pack.storage@1.1.0 storage.status.charge_faults [storage.dimension.pack] symbols_to_entries own=true entries=[{"Symbols":["storage.status.charge_faults.unspecified"],"Value":0},{"Symbols":["storage.status.charge_faults.ambient_too_hot"],"Value":1},{"Symbols":["storage.status.charge_faults.ambient_too_cold"],"Value":2},{"Symbols":["storage.status.charge_faults.battery_too_hot"],"Value":3},{"Symbols":["storage.status.charge_faults.battery_too_cold"],"Value":4},{"Symbols":["storage.status.charge_faults.battery_absent"],"Value":5},{"Symbols":["storage.status.charge_faults.battery_over_voltage"],"Value":6},{"Symbols":["storage.status.charge_faults.battery_under_voltage"],"Value":7},{"Symbols":["storage.status.charge_faults.charger_over_voltage"],"Value":8},{"Symbols":["storage.status.charge_faults.charger_under_voltage"],"Value":9},{"Symbols":["storage.status.charge_faults.safety_timeout"],"Value":10}]
+ part electrical_sensor_1
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 1
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = declared [{"MfgCode":null,"NamespaceId":7,"Tag":1}]
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 2
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 3
+  0090/0002 Electrical Power Measurement.Accuracy = declared [{"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":-4611686018427387904}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":5,"MinMeasuredValue":-4611686018427387904},{"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":-4611686018427387904}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":1,"MinMeasuredValue":-4611686018427387904},{"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":-4611686018427387904}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":2,"MinMeasuredValue":-4611686018427387904}]
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.storage@1.1.0 storage.interface.ac_power [storage.dimension.interface] watt_to_milliwatt absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} via="storage.relation.pack_interface" sign={"Import":["storage.relation.interface_supply","relation.storage_coupling","relation.electrical_supply"],"Export":null}
+  0090/0004 Electrical Power Measurement.Voltage = declared null
+  0090/0005 Electrical Power Measurement.ActiveCurrent = declared null
+  0091/FFFC Electrical Energy Measurement.FeatureMap = declared 6
+  0091/FFFD Electrical Energy Measurement.ClusterRevision = declared 2
+  0091/0000 Electrical Energy Measurement.Accuracy = declared {"AccuracyRanges":[{"PercentMax":10000,"RangeMax":4611686018427387904,"RangeMin":0}],"MaxMeasuredValue":4611686018427387904,"Measured":false,"MeasurementType":14,"MinMeasuredValue":0}
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported = declared null
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+ part electrical_sensor_2
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 1
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = declared [{"MfgCode":null,"NamespaceId":7,"Tag":2}]
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 1
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 1
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 3
+  0090/0002 Electrical Power Measurement.Accuracy = fields
+  0090/0002 Electrical Power Measurement.Accuracy[0].MeasurementType = declared 5
+  0090/0002 Electrical Power Measurement.Accuracy[0].Measured < helianthus.pack.storage@1.1.0 storage.accuracy.measured [storage.dimension.pack] boolean else false own=true qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].MinMeasuredValue < helianthus.pack.storage@1.1.0 storage.accuracy.measured_minimum_active_power [storage.dimension.pack] watt_to_milliwatt else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].MaxMeasuredValue < helianthus.pack.storage@1.1.0 storage.accuracy.measured_maximum_active_power [storage.dimension.pack] watt_to_milliwatt else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMin < helianthus.pack.storage@1.1.0 storage.accuracy.range_minimum_active_power [storage.dimension.pack] watt_to_milliwatt else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMax < helianthus.pack.storage@1.1.0 storage.accuracy.range_maximum_active_power [storage.dimension.pack] watt_to_milliwatt else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].PercentMax < helianthus.pack.storage@1.1.0 storage.accuracy.ratio_maximum [storage.dimension.pack] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_power"}]
+  0090/0002 Electrical Power Measurement.Accuracy[1].MeasurementType = declared 1
+  0090/0002 Electrical Power Measurement.Accuracy[1].Measured < helianthus.pack.storage@1.1.0 storage.accuracy.measured [storage.dimension.pack] boolean else false own=true qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"voltage"}]
+  0090/0002 Electrical Power Measurement.Accuracy[1].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].PercentMax < helianthus.pack.storage@1.1.0 storage.accuracy.ratio_maximum [storage.dimension.pack] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"voltage"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].MeasurementType = declared 2
+  0090/0002 Electrical Power Measurement.Accuracy[2].Measured < helianthus.pack.storage@1.1.0 storage.accuracy.measured [storage.dimension.pack] boolean else false own=true qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].MinMeasuredValue < helianthus.pack.storage@1.1.0 storage.accuracy.measured_minimum_active_current [storage.dimension.pack] ampere_to_milliampere else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].MaxMeasuredValue < helianthus.pack.storage@1.1.0 storage.accuracy.measured_maximum_active_current [storage.dimension.pack] ampere_to_milliampere else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMin < helianthus.pack.storage@1.1.0 storage.accuracy.range_minimum_active_current [storage.dimension.pack] ampere_to_milliampere else -4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMax < helianthus.pack.storage@1.1.0 storage.accuracy.range_maximum_active_current [storage.dimension.pack] ampere_to_milliampere else 4611686018427387904 own=true round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_current"}]
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].PercentMax < helianthus.pack.storage@1.1.0 storage.accuracy.ratio_maximum [storage.dimension.pack] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"active_current"}]
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.storage@1.1.0 storage.pack.power [storage.dimension.pack] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["storage.relation.interface_supply","relation.storage_coupling","relation.electrical_supply"],"Export":null}
+  0090/0004 Electrical Power Measurement.Voltage < helianthus.pack.storage@1.1.0 storage.pack.voltage [storage.dimension.pack] volt_to_millivolt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/0005 Electrical Power Measurement.ActiveCurrent < helianthus.pack.storage@1.1.0 storage.pack.current [storage.dimension.pack] ampere_to_milliampere own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["storage.relation.interface_supply","relation.storage_coupling","relation.electrical_supply"],"Export":null}
+  0091/FFFC Electrical Energy Measurement.FeatureMap = declared 7
+  0091/FFFD Electrical Energy Measurement.ClusterRevision = declared 2
+  0091/0000 Electrical Energy Measurement.Accuracy = fields
+  0091/0000 Electrical Energy Measurement.Accuracy.MeasurementType = declared 14
+  0091/0000 Electrical Energy Measurement.Accuracy.Measured < helianthus.pack.storage@1.1.0 storage.accuracy.measured [storage.dimension.pack] boolean else false own=true qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"electrical_energy"}]
+  0091/0000 Electrical Energy Measurement.Accuracy.MinMeasuredValue = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.MaxMeasuredValue = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMin = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].PercentMax < helianthus.pack.storage@1.1.0 storage.accuracy.ratio_maximum [storage.dimension.pack] ratio_to_percent100ths else 10000 own=true round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"storage.dimension.measurement_type","Value":"electrical_energy"}]
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported = fields absent="null"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported.Energy < helianthus.pack.storage@1.1.0 storage.energy.charged [storage.dimension.pack] joule_to_milliwatt_hour own=true round={"Minimum":0,"Maximum":4611686018427387904}
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported.EndTimestamp < helianthus.pack.storage@1.1.0 storage.energy.charged [storage.dimension.pack] observation_time own=true
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported = fields absent="null"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.Energy < helianthus.pack.storage@1.1.0 storage.energy.discharged [storage.dimension.pack] joule_to_milliwatt_hour own=true round={"Minimum":0,"Maximum":4611686018427387904}
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.EndTimestamp < helianthus.pack.storage@1.1.0 storage.energy.discharged [storage.dimension.pack] observation_time own=true
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+ part device_energy_management
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x050D","revision":3}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0098"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  0098/FFFC Device Energy Management.FeatureMap = declared 1
+  0098/FFFD Device Energy Management.ClusterRevision = declared 4
+  0098/0000 Device Energy Management.EsaType < helianthus.pack.energy_management@1.0.0 energy.esa.type [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.type.battery_storage":5,"energy.esa.type.cooking":10,"energy.esa.type.dishwasher":9,"energy.esa.type.evse":0,"energy.esa.type.fridge_freezer":7,"energy.esa.type.home_water_pump":11,"energy.esa.type.irrigation_water_pump":12,"energy.esa.type.other":255,"energy.esa.type.pool_pump":13,"energy.esa.type.solar_pv":6,"energy.esa.type.space_cooling":3,"energy.esa.type.space_heating":1,"energy.esa.type.space_heating_cooling":4,"energy.esa.type.washing_machine":8,"energy.esa.type.water_heating":2}
+  0098/0001 Device Energy Management.EsaCanGenerate < helianthus.pack.energy_management@1.0.0 energy.esa.can_generate [energy.dimension.subject] boolean own=true
+  0098/0002 Device Energy Management.EsaState < helianthus.pack.energy_management@1.0.0 energy.esa.state [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.state.fault":2,"energy.esa.state.offline":0,"energy.esa.state.online":1,"energy.esa.state.paused":1,"energy.esa.state.power_adjust_active":3}
+  0098/0003 Device Energy Management.AbsMinPower < helianthus.pack.energy_management@1.0.0 energy.esa.minimum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807}
+  0098/0004 Device Energy Management.AbsMaxPower < helianthus.pack.energy_management@1.0.0 energy.esa.maximum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807}
+  0098/0005 Device Energy Management.PowerAdjustmentCapability = fields absent="null"
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MinPower < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_minimum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MaxPower < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_maximum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MinDuration < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_minimum_duration [energy.dimension.subject] second own=true round={"Minimum":0,"Maximum":4294967295} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MaxDuration < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_maximum_duration [energy.dimension.subject] second own=true round={"Minimum":0,"Maximum":4294967295} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.Cause < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_cause [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.adjustment_cause.grid_optimization":2,"energy.esa.adjustment_cause.local_optimization":1,"energy.esa.adjustment_cause.no_adjustment":0}
+  0098/0007 Device Energy Management.OptOutState < helianthus.pack.energy_management@1.0.0 energy.esa.opt_out [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.opt_out.grid_opt_out":2,"energy.esa.opt_out.local_opt_out":1,"energy.esa.opt_out.no_opt_out":0,"energy.esa.opt_out.opt_out":3}
+ command "device_energy_management" 0098/0000 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment 
+ command "device_energy_management" 0098/0001 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment_end 
+resource.evse
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x050C","revision":2}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0099","0x009D"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared ["power_source","electrical_sensor","phase","device_energy_management"]
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = ordinal 7
+  0099/FFFC Energy EVSE.FeatureMap = declared 1
+  0099/FFFD Energy EVSE.ClusterRevision = declared 4
+  0099/0000 Energy EVSE.State < helianthus.pack.evse@1.0.0 evse.status.state [evse.dimension.connector] symbol_to_enum absent="null" via="evse.relation.evse_connector" symbols={"evse.status.state.fault":6,"evse.status.state.not_plugged_in":0,"evse.status.state.plugged_in_charging":3,"evse.status.state.plugged_in_demand":2,"evse.status.state.plugged_in_no_demand":1,"evse.status.state.session_ending":5}
+  0099/0001 Energy EVSE.SupplyState < helianthus.pack.evse@1.0.0 evse.status.supply [evse.dimension.evse] symbol_to_enum own=true symbols={"evse.status.supply.charging_enabled":1,"evse.status.supply.disabled":0,"evse.status.supply.disabled_diagnostics":4,"evse.status.supply.disabled_error":3,"evse.status.supply.discharging_enabled":0,"evse.status.supply.enabled":1}
+  0099/0002 Energy EVSE.FaultState < helianthus.pack.evse@1.0.0 evse.status.fault_cause [evse.dimension.evse] symbol_to_enum own=true symbols={"evse.status.fault_cause.contact_dry_failure":6,"evse.status.fault_cause.contact_wet_failure":5,"evse.status.fault_cause.emergency_stop":11,"evse.status.fault_cause.ev_disconnected":12,"evse.status.fault_cause.ground_fault":7,"evse.status.fault_cause.live_neutral_swap":14,"evse.status.fault_cause.meter_failure":1,"evse.status.fault_cause.no_error":0,"evse.status.fault_cause.other":255,"evse.status.fault_cause.over_current":4,"evse.status.fault_cause.over_temperature":15,"evse.status.fault_cause.over_voltage":2,"evse.status.fault_cause.pilot_short_circuit":10,"evse.status.fault_cause.power_loss":8,"evse.status.fault_cause.power_quality":9,"evse.status.fault_cause.under_voltage":3,"evse.status.fault_cause.wrong_power_supply":13}
+  0099/0003 Energy EVSE.ChargingEnabledUntil < helianthus.pack.evse@1.0.0 evse.limit.charging_enabled_until [evse.dimension.evse] time_to_epoch_second own=true absent="null"
+  0099/0005 Energy EVSE.CircuitCapacity < helianthus.pack.evse@1.0.0 evse.limit.configured_current [evse.dimension.evse] ampere_to_milliampere own=true round={"Minimum":0,"Maximum":9223372036854775807}
+  0099/0006 Energy EVSE.MinimumChargeCurrent < helianthus.pack.evse@1.0.0 evse.limit.minimum_charge_current [evse.dimension.connector] ampere_to_milliampere round={"Minimum":0,"Maximum":9223372036854775807} via="evse.relation.evse_connector"
+  0099/0007 Energy EVSE.MaximumChargeCurrent < helianthus.pack.evse@1.0.0 evse.limit.allocated_current [evse.dimension.connector] ampere_to_milliampere round={"Minimum":0,"Maximum":9223372036854775807} via="evse.relation.evse_connector"
+  0099/0009 Energy EVSE.UserMaximumChargeCurrent < helianthus.pack.evse@1.0.0 evse.limit.user_maximum_charge_current [evse.dimension.evse] ampere_to_milliampere own=true round={"Minimum":0,"Maximum":9223372036854775807}
+  0099/0023 Energy EVSE.NextChargeStartTime < helianthus.pack.evse@1.0.0 evse.target.next_start [evse.dimension.evse] time_to_epoch_second own=true absent="null"
+  0099/0024 Energy EVSE.NextChargeTargetTime < helianthus.pack.evse@1.0.0 evse.target.next_target_time [evse.dimension.evse] time_to_epoch_second own=true absent="null"
+  0099/0025 Energy EVSE.NextChargeRequiredEnergy < helianthus.pack.evse@1.0.0 evse.target.next_required_energy [evse.dimension.evse] joule_to_milliwatt_hour own=true absent="null" round={"Minimum":0,"Maximum":9223372036854775807}
+  0099/0026 Energy EVSE.NextChargeTargetSoC < helianthus.pack.evse@1.0.0 evse.target.next_state_of_charge [evse.dimension.evse] ratio_to_percent own=true absent="null" round={"Minimum":0,"Maximum":100}
+  0099/0040 Energy EVSE.SessionId = declared null
+  0099/0041 Energy EVSE.SessionDuration < helianthus.pack.evse@1.0.0 evse.session.duration [evse.dimension.session] second absent="null" round={"Minimum":0,"Maximum":4294967295} via="evse.relation.evse_connector \u003e evse.relation.connector_session"
+  0099/0042 Energy EVSE.SessionEnergyCharged < helianthus.pack.evse@1.0.0 evse.energy.session [evse.dimension.session] joule_to_milliwatt_hour absent="null" round={"Minimum":0,"Maximum":9223372036854775807} via="evse.relation.evse_connector \u003e evse.relation.connector_session"
+  009D/FFFC Energy EVSE Mode.FeatureMap = declared 0
+  009D/FFFD Energy EVSE Mode.ClusterRevision = declared 2
+  009D/0000 Energy EVSE Mode.SupportedModes = declared [{"Label":"Manual","Mode":0,"ModeTags":[{"Value":16384}]},{"Label":"Time of use","Mode":1,"ModeTags":[{"Value":16385}]}]
+  009D/0001 Energy EVSE Mode.CurrentMode = declared 0
+ part power_source
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0011","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x002F"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  002F/FFFC Power Source.FeatureMap = declared 1
+  002F/FFFD Power Source.ClusterRevision = declared 3
+  002F/0000 Power Source.Status < helianthus.pack.equipment@1.0.0 equipment.power.source_status [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.source_status.active":1,"equipment.power.source_status.standby":2,"equipment.power.source_status.unavailable":3,"equipment.power.source_status.unspecified":0}
+  002F/0001 Power Source.Order < helianthus.pack.equipment@1.0.0 equipment.power.source_order [equipment.dimension.unit] count else 0 own=true round={"Minimum":0,"Maximum":255}
+  002F/0002 Power Source.Description < helianthus.pack.equipment@1.0.0 equipment.power.source_description [equipment.dimension.unit] text else "Mains" own=true round={"Minimum":0,"Maximum":60}
+  002F/001F Power Source.EndpointList = endpoints
+  002F/0005 Power Source.WiredCurrentType < helianthus.pack.equipment@1.0.0 equipment.power.wired_current_type [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.wired_current_type.ac":0,"equipment.power.wired_current_type.dc":1}
+ part electrical_sensor
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 2
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 2
+  0090/0002 Electrical Power Measurement.Accuracy = fields
+  0090/0002 Electrical Power Measurement.Accuracy[0].MeasurementType = declared 5
+  0090/0002 Electrical Power Measurement.Accuracy[0].Measured < helianthus.pack.evse@1.0.0 evse.accuracy.measured [evse.dimension.meter] boolean else false qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MinMeasuredValue < helianthus.pack.evse@1.0.0 evse.accuracy.measured_minimum_active_power [evse.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MaxMeasuredValue < helianthus.pack.evse@1.0.0 evse.accuracy.measured_maximum_active_power [evse.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMin < helianthus.pack.evse@1.0.0 evse.accuracy.range_minimum_active_power [evse.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMax < helianthus.pack.evse@1.0.0 evse.accuracy.range_maximum_active_power [evse.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].PercentMax < helianthus.pack.evse@1.0.0 evse.accuracy.ratio_maximum [evse.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MeasurementType = declared 11
+  0090/0002 Electrical Power Measurement.Accuracy[1].Measured < helianthus.pack.evse@1.0.0 evse.accuracy.measured [evse.dimension.meter] boolean else false qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"frequency"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].PercentMax < helianthus.pack.evse@1.0.0 evse.accuracy.ratio_maximum [evse.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"frequency"}] via="evse.relation.evse_meter"
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.evse@1.0.0 evse.ac.total_active_power [evse.dimension.evse] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["relation.electrical_supply"],"Export":null}
+  0090/000E Electrical Power Measurement.Frequency < helianthus.pack.evse@1.0.0 evse.ac.frequency [evse.dimension.evse] hertz_to_millihertz own=true absent="null" round={"Minimum":0,"Maximum":1000000}
+  0091/FFFC Electrical Energy Measurement.FeatureMap = declared 5
+  0091/FFFD Electrical Energy Measurement.ClusterRevision = declared 2
+  0091/0000 Electrical Energy Measurement.Accuracy = fields
+  0091/0000 Electrical Energy Measurement.Accuracy.MeasurementType = declared 14
+  0091/0000 Electrical Energy Measurement.Accuracy.Measured < helianthus.pack.evse@1.0.0 evse.accuracy.measured [evse.dimension.meter] boolean else false qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"electrical_energy"}] via="evse.relation.evse_meter"
+  0091/0000 Electrical Energy Measurement.Accuracy.MinMeasuredValue = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.MaxMeasuredValue = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMin = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].PercentMax < helianthus.pack.evse@1.0.0 evse.accuracy.ratio_maximum [evse.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"electrical_energy"}] via="evse.relation.evse_meter"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported = fields absent="null"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported.Energy < helianthus.pack.evse@1.0.0 evse.energy.lifetime [evse.dimension.meter] joule_to_milliwatt_hour round={"Minimum":0,"Maximum":4611686018427387904} via="evse.relation.evse_meter"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported.EndTimestamp < helianthus.pack.evse@1.0.0 evse.energy.lifetime [evse.dimension.meter] observation_time via="evse.relation.evse_meter"
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+  001D/0004 Descriptor.TagList = ordinal 7
+ part phase each resource.phase else 
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 2
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 3
+  0090/0002 Electrical Power Measurement.Accuracy = fields
+  0090/0002 Electrical Power Measurement.Accuracy[0].MeasurementType = declared 5
+  0090/0002 Electrical Power Measurement.Accuracy[0].Measured < helianthus.pack.evse@1.0.0 evse.accuracy.measured [evse.dimension.meter] boolean else false qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MinMeasuredValue < helianthus.pack.evse@1.0.0 evse.accuracy.measured_minimum_active_power [evse.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MaxMeasuredValue < helianthus.pack.evse@1.0.0 evse.accuracy.measured_maximum_active_power [evse.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMin < helianthus.pack.evse@1.0.0 evse.accuracy.range_minimum_active_power [evse.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMax < helianthus.pack.evse@1.0.0 evse.accuracy.range_maximum_active_power [evse.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].PercentMax < helianthus.pack.evse@1.0.0 evse.accuracy.ratio_maximum [evse.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_power"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MeasurementType = declared 1
+  0090/0002 Electrical Power Measurement.Accuracy[1].Measured < helianthus.pack.evse@1.0.0 evse.accuracy.measured [evse.dimension.meter] boolean else false qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"voltage"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].PercentMax < helianthus.pack.evse@1.0.0 evse.accuracy.ratio_maximum [evse.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"voltage"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].MeasurementType = declared 2
+  0090/0002 Electrical Power Measurement.Accuracy[2].Measured < helianthus.pack.evse@1.0.0 evse.accuracy.measured [evse.dimension.meter] boolean else false qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_current"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].MinMeasuredValue < helianthus.pack.evse@1.0.0 evse.accuracy.measured_minimum_active_current [evse.dimension.meter] ampere_to_milliampere else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_current"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].MaxMeasuredValue < helianthus.pack.evse@1.0.0 evse.accuracy.measured_maximum_active_current [evse.dimension.meter] ampere_to_milliampere else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_current"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMin < helianthus.pack.evse@1.0.0 evse.accuracy.range_minimum_active_current [evse.dimension.meter] ampere_to_milliampere else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_current"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMax < helianthus.pack.evse@1.0.0 evse.accuracy.range_maximum_active_current [evse.dimension.meter] ampere_to_milliampere else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_current"}] via="evse.relation.evse_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].PercentMax < helianthus.pack.evse@1.0.0 evse.accuracy.ratio_maximum [evse.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"evse.dimension.measurement_type","Value":"active_current"}] via="evse.relation.evse_meter"
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.evse@1.0.0 evse.ac.active_power [evse.dimension.phase] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["relation.electrical_supply"],"Export":null}
+  0090/0004 Electrical Power Measurement.Voltage < helianthus.pack.evse@1.0.0 evse.ac.voltage [evse.dimension.phase] volt_to_millivolt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/0005 Electrical Power Measurement.ActiveCurrent < helianthus.pack.evse@1.0.0 evse.ac.current [evse.dimension.phase] ampere_to_milliampere own=true absent="null"
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+  001D/0004 Descriptor.TagList = ordinal 7
+ part device_energy_management
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x050D","revision":3}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0098"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  0098/FFFC Device Energy Management.FeatureMap = declared 3
+  0098/FFFD Device Energy Management.ClusterRevision = declared 4
+  0098/0000 Device Energy Management.EsaType < helianthus.pack.energy_management@1.0.0 energy.esa.type [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.type.battery_storage":5,"energy.esa.type.cooking":10,"energy.esa.type.dishwasher":9,"energy.esa.type.evse":0,"energy.esa.type.fridge_freezer":7,"energy.esa.type.home_water_pump":11,"energy.esa.type.irrigation_water_pump":12,"energy.esa.type.other":255,"energy.esa.type.pool_pump":13,"energy.esa.type.solar_pv":6,"energy.esa.type.space_cooling":3,"energy.esa.type.space_heating":1,"energy.esa.type.space_heating_cooling":4,"energy.esa.type.washing_machine":8,"energy.esa.type.water_heating":2}
+  0098/0001 Device Energy Management.EsaCanGenerate < helianthus.pack.energy_management@1.0.0 energy.esa.can_generate [energy.dimension.subject] boolean own=true
+  0098/0002 Device Energy Management.EsaState < helianthus.pack.energy_management@1.0.0 energy.esa.state [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.state.fault":2,"energy.esa.state.offline":0,"energy.esa.state.online":1,"energy.esa.state.paused":1,"energy.esa.state.power_adjust_active":3}
+  0098/0003 Device Energy Management.AbsMinPower < helianthus.pack.energy_management@1.0.0 energy.esa.minimum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807}
+  0098/0004 Device Energy Management.AbsMaxPower < helianthus.pack.energy_management@1.0.0 energy.esa.maximum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807}
+  0098/0005 Device Energy Management.PowerAdjustmentCapability = fields absent="null"
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MinPower < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_minimum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MaxPower < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_maximum_power [energy.dimension.subject] watt_to_milliwatt own=true round={"Minimum":-9223372036854775808,"Maximum":9223372036854775807} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MinDuration < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_minimum_duration [energy.dimension.subject] second own=true round={"Minimum":0,"Maximum":4294967295} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MaxDuration < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_maximum_duration [energy.dimension.subject] second own=true round={"Minimum":0,"Maximum":4294967295} each="energy.dimension.adjustment_range" maximum=8
+  0098/0005 Device Energy Management.PowerAdjustmentCapability.Cause < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_cause [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.adjustment_cause.grid_optimization":2,"energy.esa.adjustment_cause.local_optimization":1,"energy.esa.adjustment_cause.no_adjustment":0}
+  0098/0007 Device Energy Management.OptOutState < helianthus.pack.energy_management@1.0.0 energy.esa.opt_out [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.opt_out.grid_opt_out":2,"energy.esa.opt_out.local_opt_out":1,"energy.esa.opt_out.no_opt_out":0,"energy.esa.opt_out.opt_out":3}
+  0098/0006 Device Energy Management.Forecast = declared null
+ command "" 0099/0001 evse.operation.set_supply evse.capability.set_supply evse.status.supply fixed_symbol disabled
+ command "" 0099/0002 evse.operation.set_supply evse.capability.set_supply evse.status.supply enable_charging charging_enabled
+ command "" 0099/0009 evse.operation.set_user_maximum_charge_current evse.capability.set_user_maximum_charge_current evse.limit.user_maximum_charge_current charge_current 
+ command "device_energy_management" 0098/0000 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment 
+ command "device_energy_management" 0098/0001 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment_end 
+resource.grid_connection
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared ["phase"]
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  001D/0004 Descriptor.TagList = ordinal 7
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 2
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 2
+  0090/0002 Electrical Power Measurement.Accuracy = fields
+  0090/0002 Electrical Power Measurement.Accuracy[0].MeasurementType = declared 5
+  0090/0002 Electrical Power Measurement.Accuracy[0].Measured < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured [infrastructure.dimension.meter] boolean else false qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MinMeasuredValue < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured_minimum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MaxMeasuredValue < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured_maximum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMin < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.range_minimum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.range_maximum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].PercentMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.ratio_maximum [infrastructure.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MeasurementType = declared 11
+  0090/0002 Electrical Power Measurement.Accuracy[1].Measured < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured [infrastructure.dimension.meter] boolean else false qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"frequency"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].PercentMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.ratio_maximum [infrastructure.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"frequency"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.infrastructure@1.0.0 infrastructure.power.pcc [infrastructure.dimension.grid_connection] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["infrastructure.relation.grid_connection_feeder","infrastructure.relation.feeder_circuit","relation.electrical_supply"],"Export":null}
+  0090/000E Electrical Power Measurement.Frequency < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.frequency [infrastructure.dimension.grid_connection] hertz_to_millihertz own=true absent="null" round={"Minimum":0,"Maximum":1000000}
+  0091/FFFC Electrical Energy Measurement.FeatureMap = declared 7
+  0091/FFFD Electrical Energy Measurement.ClusterRevision = declared 2
+  0091/0000 Electrical Energy Measurement.Accuracy = fields
+  0091/0000 Electrical Energy Measurement.Accuracy.MeasurementType = declared 14
+  0091/0000 Electrical Energy Measurement.Accuracy.Measured < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured [infrastructure.dimension.meter] boolean else false qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"electrical_energy"}] via="infrastructure.relation.grid_connection_meter"
+  0091/0000 Electrical Energy Measurement.Accuracy.MinMeasuredValue = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.MaxMeasuredValue = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMin = declared 0
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0091/0000 Electrical Energy Measurement.Accuracy.AccuracyRanges[0].PercentMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.ratio_maximum [infrastructure.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"electrical_energy"}] via="infrastructure.relation.grid_connection_meter"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported = fields absent="null"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported.Energy < helianthus.pack.infrastructure@1.0.0 infrastructure.energy.import [infrastructure.dimension.meter] joule_to_milliwatt_hour round={"Minimum":0,"Maximum":4611686018427387904} via="infrastructure.relation.grid_connection_meter"
+  0091/0001 Electrical Energy Measurement.CumulativeEnergyImported.EndTimestamp < helianthus.pack.infrastructure@1.0.0 infrastructure.energy.import [infrastructure.dimension.meter] observation_time via="infrastructure.relation.grid_connection_meter"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported = fields absent="null"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.Energy < helianthus.pack.infrastructure@1.0.0 infrastructure.energy.export [infrastructure.dimension.meter] joule_to_milliwatt_hour round={"Minimum":0,"Maximum":4611686018427387904} via="infrastructure.relation.grid_connection_meter"
+  0091/0002 Electrical Energy Measurement.CumulativeEnergyExported.EndTimestamp < helianthus.pack.infrastructure@1.0.0 infrastructure.energy.export [infrastructure.dimension.meter] observation_time via="infrastructure.relation.grid_connection_meter"
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+ part phase each resource.phase else infrastructure.relation.grid_connection_feeder > infrastructure.relation.feeder_circuit > infrastructure.relation.circuit_phase
+  001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
+  001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x009C"]
+  001D/0002 Descriptor.ClientList = declared []
+  001D/0003 Descriptor.PartsList = declared []
+  001D/FFFC Descriptor.FeatureMap = declared 0
+  001D/FFFD Descriptor.ClusterRevision = declared 3
+  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
+  0090/0000 Electrical Power Measurement.PowerMode = declared 2
+  0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 3
+  0090/0002 Electrical Power Measurement.Accuracy = fields
+  0090/0002 Electrical Power Measurement.Accuracy[0].MeasurementType = declared 5
+  0090/0002 Electrical Power Measurement.Accuracy[0].Measured < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured [infrastructure.dimension.meter] boolean else false qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MinMeasuredValue < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured_minimum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].MaxMeasuredValue < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured_maximum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMin < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.range_minimum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].RangeMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.range_maximum_active_power [infrastructure.dimension.meter] watt_to_milliwatt else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[0].AccuracyRanges[0].PercentMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.ratio_maximum [infrastructure.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_power"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MeasurementType = declared 1
+  0090/0002 Electrical Power Measurement.Accuracy[1].Measured < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured [infrastructure.dimension.meter] boolean else false qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"voltage"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[1].MinMeasuredValue = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].MaxMeasuredValue = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMin = declared -4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].RangeMax = declared 4611686018427387904
+  0090/0002 Electrical Power Measurement.Accuracy[1].AccuracyRanges[0].PercentMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.ratio_maximum [infrastructure.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"voltage"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].MeasurementType = declared 2
+  0090/0002 Electrical Power Measurement.Accuracy[2].Measured < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured [infrastructure.dimension.meter] boolean else false qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_current"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].MinMeasuredValue < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured_minimum_active_current [infrastructure.dimension.meter] ampere_to_milliampere else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_current"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].MaxMeasuredValue < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.measured_maximum_active_current [infrastructure.dimension.meter] ampere_to_milliampere else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_current"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMin < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.range_minimum_active_current [infrastructure.dimension.meter] ampere_to_milliampere else -4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_current"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].RangeMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.range_maximum_active_current [infrastructure.dimension.meter] ampere_to_milliampere else 4611686018427387904 round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_current"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0002 Electrical Power Measurement.Accuracy[2].AccuracyRanges[0].PercentMax < helianthus.pack.infrastructure@1.0.0 infrastructure.accuracy.ratio_maximum [infrastructure.dimension.meter] ratio_to_percent100ths else 10000 round={"Minimum":0,"Maximum":10000} qualifiers=[{"Dimension":"infrastructure.dimension.measurement_type","Value":"active_current"}] via="infrastructure.relation.grid_connection_meter"
+  0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.active_power [infrastructure.dimension.phase] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["infrastructure.relation.grid_connection_feeder","infrastructure.relation.feeder_circuit","relation.electrical_supply"],"Export":null}
+  0090/0004 Electrical Power Measurement.Voltage < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.voltage [infrastructure.dimension.phase] volt_to_millivolt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/0005 Electrical Power Measurement.ActiveCurrent < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.current [infrastructure.dimension.phase] ampere_to_milliampere own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  009C/FFFC Power Topology.FeatureMap = declared 2
+  009C/FFFD Power Topology.ClusterRevision = declared 1
+  001D/0004 Descriptor.TagList = ordinal 7

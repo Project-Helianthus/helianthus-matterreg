@@ -91,8 +91,8 @@ func TestCatalogCallersDoNotShareRows(t *testing.T) {
 }
 
 // Every command of a profile names a part and a cluster the profile mounts, and
-// the four heating kinds have commands. Mutation caught: a kind whose commands
-// the catalog drops.
+// the kinds the target maps an operation for have commands. Mutation caught: a
+// kind whose commands the catalog drops.
 func TestCatalogCommandsSitAtMountedClusters(t *testing.T) {
 	source, err := Load()
 	if err != nil {
@@ -116,7 +116,10 @@ func TestCatalogCommandsSitAtMountedClusters(t *testing.T) {
 			commands[profile.Kind]++
 		}
 	}
-	for kind, want := range map[string]int{"resource.zone": 5, "resource.domestic_hot_water": 6, "resource.pump": 4, "resource.heat_generator": 2} {
+	for kind, want := range map[string]int{
+		"resource.zone": 5, "resource.domestic_hot_water": 6, "resource.pump": 4, "resource.heat_generator": 2,
+		"resource.evse": 5, "resource.battery_pack": 2,
+	} {
 		if commands[kind] != want {
 			t.Errorf("%s has %d commands, want %d", kind, commands[kind], want)
 		}

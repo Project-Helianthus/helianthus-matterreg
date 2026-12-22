@@ -14,6 +14,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"thingfabric.dev/go-fabric/cluster/spec"
 	"thingfabric.dev/go-fabric/cluster/spec/deviceenergymanagement"
+	"thingfabric.dev/go-fabric/cluster/spec/energyevse"
 	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
 	"thingfabric.dev/go-fabric/cluster/spec/waterheatermanagement"
 	"thingfabric.dev/go-fabric/im"
@@ -451,6 +452,8 @@ func argumentText(fields []semreg.TypedField) string {
 			out[i] = fmt.Sprintf("%s=%s", field.ID, value.Symbol.Token)
 		case value.Boolean != nil:
 			out[i] = fmt.Sprintf("%s=%v", field.ID, *value.Boolean)
+		case value.Time != nil:
+			out[i] = fmt.Sprintf("%s=%s %s", field.ID, value.Time.UnixNanoseconds, value.Time.ClockID)
 		}
 	}
 	return strings.Join(out, "; ")
@@ -650,6 +653,49 @@ func TestABoostCarriesItsParameters(t *testing.T) {
 		{name: "target percentage", row: row, value: info(func(b *boostInfo) { b.TargetPercentage = ptr(uint8(80)) }), seen: shown, err: command.ErrRefused},
 		{name: "target reheat", row: row, value: info(func(b *boostInfo) { b.TargetReheat = ptr(uint8(40)) }), seen: shown, err: command.ErrRefused},
 		{name: "another request", row: row, value: uint8(1), seen: shown, err: command.ErrRefused},
+	})
+}
+
+// Each member of the request is varied alone, with the ends of its range.
+// Mutations caught: the two currents exchanged, a null end time sent as the start
+// of the epoch, the epoch of the other clock, a negative current sent.
+func TestEnablingChargingCarriesItsLimits(t *testing.T) {
+	const supply, untilElement = "evse.status.supply", "evse.limit.charging_enabled_until"
+	row := composition.CommandRow{ClusterID: energyevse.ClusterID, InverseEncoder: command.InverseEnableCharging, Argument: supply, Symbol: "charging_enabled"}
+	request := func(until spec.Nullable[uint32], minimum, maximum int64) energyevse.EnableChargingRequest {
+		return energyevse.EnableChargingRequest{ChargingEnabledUntil: until, MinimumChargeCurrent: minimum, MaximumChargeCurrent: maximum}
+	}
+	text := func(minimum, maximum, until string) string {
+		out := "evse.limit.allocated_current=" + maximum + " unit.ampere; "
+		if until != "" {
+			out += untilElement + "=" + until + " clock.utc; "
+		}
+		return out + "evse.limit.minimum_charge_current=" + minimum + " unit.ampere; " + supply + "=charging_enabled"
+	}
+	null := spec.NullOf[uint32]()
+	other := row
+	other.Symbol = "enabled"
+	runRules(t, []ruleCase{
+		{name: "no end time", row: row, value: request(null, 6000, 16000), want: text("6e0", "16e0", "")},
+		{name: "another minimum", row: row, value: request(null, 7500, 16000), want: text("75e-1", "16e0", "")},
+		{name: "another maximum", row: row, value: request(null, 6000, 0), want: text("6e0", "0e0", "")},
+		{name: "the start of the epoch", row: row, value: request(spec.ValueOf(uint32(0)), 6000, 16000), want: text("6e0", "16e0", "946684800000000000")},
+		{name: "the end of the epoch", row: row, value: request(spec.ValueOf(uint32(4294967295)), 6000, 16000), want: text("6e0", "16e0", "5241652095000000000")},
+		{name: "another symbol", row: other, value: request(null, 6000, 16000), want: strings.Replace(text("6e0", "16e0", ""), "charging_enabled", "enabled", 1)},
+		{name: "a negative minimum", row: row, value: request(null, -1, 16000), status: im.StatusConstraintError},
+		{name: "a negative maximum", row: row, value: request(null, 6000, -1), status: im.StatusConstraintError},
+		{name: "another request", row: row, value: uint8(1), err: command.ErrRefused},
+	})
+}
+
+// Mutations caught: a negative current sent, the current sent as milliamperes.
+func TestAUserMaximumIsACurrent(t *testing.T) {
+	const element = "evse.limit.user_maximum_charge_current"
+	row := composition.CommandRow{ClusterID: energyevse.ClusterID, InverseEncoder: command.InverseChargeCurrent, Argument: element}
+	runRules(t, []ruleCase{
+		{name: "milliamperes", row: row, value: int64(16125), want: element + "=16125e-3 unit.ampere"},
+		{name: "zero", row: row, value: int64(0), want: element + "=0e0 unit.ampere"},
+		{name: "negative", row: row, value: int64(-1), status: im.StatusConstraintError},
 	})
 }
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -96,15 +97,30 @@ func TestAA03TargetAndFullLedger(t *testing.T) {
 	}
 }
 
+// inTarget161 reports whether the target maps an item besides the current.
+func inTarget161(kind projection.ItemKind, id semreg.DefinitionID) bool {
+	return slices.Contains(mapped161[kind], id) || slices.Contains(uncarried161[kind], id)
+}
+
+func targetItems161() (count int) {
+	for _, items := range []map[projection.ItemKind][]semreg.DefinitionID{mapped161, uncarried161} {
+		for _, ids := range items {
+			count += len(ids)
+		}
+	}
+	return count
+}
+
 // The ledger of the 1.6.1 target states every item the target maps as withheld
 // with the reason of the target, and no other item. Mutations caught: a mapped
-// item left unmapped, an identifier no pack defines, a changed 1.7 ledger.
+// item left unmapped, an identifier no pack defines, a changed 1.7 ledger, an
+// item no profile carries that is said to be carried.
 func TestAA03LedgerFollowsTheTarget(t *testing.T) {
 	_, historical := Ledger()
 	_, rows := Ledger161()
 	mapped := 0
 	for i, row := range rows {
-		if !slices.Contains(mapped161[row.Kind], row.ItemID) {
+		if !inTarget161(row.Kind, row.ItemID) {
 			if !reflect.DeepEqual(row, historical[i]) {
 				t.Fatalf("row %s differs from the ledger", row.ItemID)
 			}
@@ -117,8 +133,11 @@ func TestAA03LedgerFollowsTheTarget(t *testing.T) {
 		if err := row.Validate(); err != nil {
 			t.Fatal(err)
 		}
+		if uncarried := slices.Contains(uncarried161[row.Kind], row.ItemID); uncarried == strings.HasPrefix(row.Loss[0].Description, "the endpoint profiles carry") {
+			t.Fatalf("%s carried by a profile: %v", row.ItemID, !uncarried)
+		}
 	}
-	if want := len(mapped161[projection.ItemFact]) + len(mapped161[projection.ItemOperation]); mapped != want {
+	if want := targetItems161(); mapped != want {
 		t.Fatalf("%d of %d mapped items are in the ledger", mapped, want)
 	}
 }
@@ -637,7 +656,8 @@ func readRosterCatalog161(t *testing.T, root string) map[roster161Key]struct{} {
 }
 
 // outside161 reports a mapped row of a pack the 1.6.1 manifest does not
-// request. The target maps 12 rows of the energy management pack.
+// request. The target maps 12 rows of the energy management pack and 12 of the
+// equipment pack.
 func outside161(manifest projection.ProjectionManifest, row roster161Row) bool {
 	requested := slices.ContainsFunc(manifest.PackVersions, func(pack semreg.PackRef) bool { return pack.ID == row.Ref.Pack.ID })
 	return !requested && row.Disposition == string(projection.ProjectionTransformed)
@@ -684,7 +704,7 @@ func checkRoster161(roster roster161, catalog map[roster161Key]struct{}) (map[st
 				transformed++
 				continue
 			}
-			if slices.Contains(mapped161[kind], row.Ref.ID) || outside161(manifest, row) {
+			if inTarget161(kind, row.Ref.ID) || outside161(manifest, row) {
 				if row.Disposition != string(projection.ProjectionTransformed) || row.Reason != "matter.cited_conversion.v1" || row.Target == nil {
 					return nil, fmt.Errorf("row %s is not a mapped row", row.Ref.ID)
 				}
@@ -713,7 +733,7 @@ func checkRoster161(roster roster161, catalog map[roster161Key]struct{}) (map[st
 	if transformed != 1 {
 		return nil, errors.New("roster does not contain exactly one transformed current row")
 	}
-	if want := len(mapped161[projection.ItemFact]) + len(mapped161[projection.ItemOperation]) + 12; mapped != want {
+	if want := targetItems161() + 24; mapped != want {
 		return nil, fmt.Errorf("roster maps %d rows besides the current, want %d", mapped, want)
 	}
 	for key := range catalog {

@@ -142,6 +142,120 @@ func Declared(attribute uint32, value any) composition.AttributeRow {
 	return composition.AttributeRow{AttributeID: attribute, Origin: composition.OriginDeclared, Declared: value, Detail: "declared by the target"}
 }
 
+// Limit is the magnitude of the largest measured value the data model admits.
+const Limit int64 = 1 << 62
+
+// Subject is the resource whose facts feed rows: the pack that states them, the
+// dimension that names the resource in their keys and, for a resource other than
+// that of the profile, the hops that lead to it.
+type Subject struct {
+	Pack, Version, Dimension string
+	Via                      []composition.Hop
+}
+
+// Fact is the row of a fact of the subject and of no resource it contains.
+func (s Subject) Fact(attribute uint32, element, encoder string) composition.AttributeRow {
+	return composition.AttributeRow{
+		AttributeID: attribute, Origin: composition.OriginSemreg, PackID: s.Pack, PackVersion: s.Version,
+		Element: element, Dimension: s.Dimension, Encoder: encoder, Own: len(s.Via) == 0, Via: s.Via,
+	}
+}
+
+// Rounded is Fact with a value taken to the nearest step inside bounds.
+func (s Subject) Rounded(attribute uint32, element, encoder string, minimum, maximum int64) composition.AttributeRow {
+	row := s.Fact(attribute, element, encoder)
+	row.Round = &composition.Range{Minimum: minimum, Maximum: maximum}
+	return row
+}
+
+// Coded is Fact with the Matter value of each symbol.
+func (s Subject) Coded(attribute uint32, element string, codes map[string]uint64) composition.AttributeRow {
+	row := s.Fact(attribute, element, "symbol_to_enum")
+	row.Symbols = Codes(element, codes)
+	return row
+}
+
+// OrNull makes the attribute null where the fact is not published.
+func OrNull(row composition.AttributeRow) composition.AttributeRow {
+	row.Absent = composition.AbsentNull
+	return row
+}
+
+// OrDeclared lets a declared value stand in where the fact is not published.
+func OrDeclared(row composition.AttributeRow, value any) composition.AttributeRow {
+	row.Declared = value
+	return row
+}
+
+// Accuracy names the accuracy facts of a subject: Prefix is the first part of
+// their names. The zero value names none.
+type Accuracy struct {
+	Subject Subject
+	Prefix  string
+}
+
+// Widest is the declared accuracy of a value whose accuracy no fact states: the
+// widest range the data model admits, with an error of up to 100 percent.
+func Widest(measurementType uint16, minimum int64) map[string]any {
+	return map[string]any{
+		"MeasurementType": int(measurementType), "Measured": false, "MinMeasuredValue": minimum, "MaxMeasuredValue": Limit,
+		"AccuracyRanges": []any{map[string]any{"RangeMin": minimum, "RangeMax": Limit, "PercentMax": 10000}},
+	}
+}
+
+// Members returns the member rows of the accuracy of one measurement type, whose
+// fields begin with at. symbol names the type in the facts. Only the figures of
+// active_power and active_current have an element; every member no fact states
+// has the value of Widest.
+func (a Accuracy) Members(attribute uint32, at string, measurementType uint16, symbol string, minimum int64) []composition.AttributeRow {
+	declared := func(field string, value any) composition.AttributeRow {
+		row := Declared(attribute, value)
+		row.Field = at + field
+		return row
+	}
+	stated := func(field, element string, row composition.AttributeRow, value any) composition.AttributeRow {
+		if a.Prefix == "" {
+			return declared(field, value)
+		}
+		row.Field, row.Element = at+field, a.Prefix+".accuracy."+element
+		row.Qualifiers = []composition.Qualifier{{Dimension: a.Prefix + ".dimension.measurement_type", Value: symbol}}
+		return OrDeclared(row, value)
+	}
+	encoder := map[string]string{"active_power": "watt_to_milliwatt", "active_current": "ampere_to_milliampere"}[symbol]
+	figure := func(field, element string, value int64) composition.AttributeRow {
+		if encoder == "" {
+			return declared(field, value)
+		}
+		return stated(field, element+"_"+symbol, a.Subject.Rounded(attribute, "", encoder, -Limit, Limit), value)
+	}
+	return []composition.AttributeRow{
+		declared("MeasurementType", int(measurementType)),
+		stated("Measured", "measured", a.Subject.Fact(attribute, "", "boolean"), false),
+		figure("MinMeasuredValue", "measured_minimum", minimum),
+		figure("MaxMeasuredValue", "measured_maximum", Limit),
+		figure("AccuracyRanges[0].RangeMin", "range_minimum", minimum),
+		figure("AccuracyRanges[0].RangeMax", "range_maximum", Limit),
+		stated("AccuracyRanges[0].PercentMax", "ratio_maximum", a.Subject.Rounded(attribute, "", "ratio_to_percent100ths", 0, 10000), 10000),
+	}
+}
+
+// Part is a part of a device type that the profile mounts once, with its
+// Descriptor. A tag, if not 0, is its number among the parts of its device type.
+func Part(role string, deviceType, revision uint32, tag int, rows []composition.AttributeRow, tables ...clusters.Table) composition.PartSpec {
+	servers := []uint32{0x001D}
+	for _, table := range tables {
+		servers = append(servers, table.ClusterID)
+	}
+	attributes := Descriptor(role, deviceType, revision, servers, tag != 0, nil)
+	if tag != 0 {
+		attributes = Tagged(attributes, map[string]any{"MfgCode": nil, "NamespaceId": 7, "Tag": tag})
+	}
+	return composition.PartSpec{
+		Role: role, DeviceTypeID: deviceType, Revision: revision, Count: 1,
+		Attributes: append(attributes, rows...), Servers: Servers(tables...),
+	}
+}
+
 // Codes returns the Matter value of each symbol of an element, given by the last
 // part of its name.
 func Codes(element string, codes map[string]uint64) map[string]uint64 {

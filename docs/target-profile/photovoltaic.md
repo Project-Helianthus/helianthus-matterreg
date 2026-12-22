@@ -152,59 +152,54 @@ All file links use public `blob/main` destinations. Line ranges locate the inspe
 [huawei]: https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/main/protocols/huawei/inverter-battery-readonly-v1.md
 [huawei-reg]: https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/profiles/vendor/huawei/sun2000-disposition.json#L24-L171
 
-## Solar Power profile for inverters and PV systems
+## Solar Power profile for inverters
 
-The kinds `resource.inverter` and `resource.pv_system` compose the Solar Power
-device type (`0x0017`, revision 1). The profile is
-`targets/clusters/solarpower/`; the cluster tables are under `targets/clusters/`.
-Production admission is declared from the mapping; bench or hardware runs are
-recorded levels and none is recorded here.
+`resource.inverter` composes as Solar Power `0x0017` (revision 1). The profile is
+`targets/clusters/solarpower/`. A PV system has no endpoint of its own, so an
+inverter appears once. The root has no cluster besides Descriptor. The parts
+belong to the one resource.
 
-**Required parts.** The device type requires two nested device types, both
-mounted under the one resource root. They need no separately admitted SemReg
-resource; presence of a row without the mounted part does not satisfy
-conformance.
-
-| Part role | Device type | Multiplicity | Mounted clusters |
-| --- | --- | --- | --- |
-| `power_source` | Power Source `0x0011`, revision 1 | min 1 | Power Source `0x002F` with feature WIRED; Descriptor with feature TAGLIST |
-| `electrical_sensor` | Electrical Sensor `0x0510`, revision 1 | min 1 | Electrical Power Measurement `0x0090` (attributes `Voltage` and `ActiveCurrent` required); Electrical Energy Measurement `0x0091` (feature EXPE); Power Topology `0x009C`; Descriptor |
-
-Identify and Temperature Sensor are optional and not mounted. Device Energy
-Management is named by the device type with a conformance the data model
-describes elsewhere and is not mounted. Descriptor, its global attributes and
-the part lists are supplied by the SDK assembler; the profile fixes their values.
-
-**Mandatory elements.** The 1.6.1 target maps one attribute, `evse.ac.current`
-to Electrical Power Measurement `ActiveCurrent`, and it belongs to the EVSE
-phase. No `pv.*` element has a transformed row, so every dynamic mandatory
-element is `missing` with reason `matter.unmapped.v1`:
-
-| Element | Origin | Reason |
+| Part role | Device type | Mounted clusters and features |
 | --- | --- | --- |
-| Descriptor `DeviceTypeList`, `ServerList`, `ClientList`, `PartsList`, `FeatureMap`, `ClusterRevision` at the root and each part | declared | fixed by the device type and the mounted set |
-| `ClusterRevision` of every mounted cluster | declared | fixed by the data model |
-| Power Source `FeatureMap` | declared | WIRED only, the feature the device type requires |
-| Power Source `Status`, `Order`, `Description`, `WiredCurrentType`, `EndpointList` | missing | no transformed row; the current type is not derived from an AC or DC name |
-| Descriptor `TagList` of the Power Source part | missing | the device type requires TAGLIST and the target maps no tag |
-| Electrical Power Measurement `FeatureMap` | missing | at least one of DIRC and ALTC is required and the device type fixes neither |
-| Electrical Power Measurement `PowerMode`, `NumberOfMeasurementTypes`, `Accuracy` and each of its fields, `Voltage`, `ActiveCurrent`, `ActivePower` | missing | no transformed row |
-| Electrical Energy Measurement `FeatureMap` | missing | EXPE is required; one of CUME and PERE is required and nothing fixes which |
-| Electrical Energy Measurement `Accuracy` and each of its fields | missing | no transformed row |
-| Power Topology `FeatureMap` | missing | exactly one of NODE, TREE and SET is required and nothing fixes which |
+| `power_source` | Power Source `0x0011` | Power Source with WIRED |
+| `electrical_sensor` | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Electrical Energy Measurement with EXPE and CUME; Power Topology with TREE; Descriptor with TAGLIST |
+| `electrical_sensor_dc`, while the inverter publishes a `pv.dc.aggregate_*` value | Electrical Sensor `0x0510` | the same with DIRC |
 
-A resource of these kinds with a missing mandatory row gets no endpoint and the
-projection report names the row. Declared values satisfy completeness but do not
-admit a resource that has no admitted live element. The Solar Power positive
-stays pending until the target supplies the accuracy and measurement-type
-values; no value is taken from a default.
+Identify, Temperature Sensor and Device Energy Management are not mounted. The
+data model describes the conformance of the last one elsewhere.
+
+| Attribute | Element | Without a fact |
+| --- | --- | --- |
+| `ActivePower`, `Voltage`, `ActiveCurrent`, `Frequency` of `electrical_sensor` | `pv.ac.aggregate_active_power`, `pv.ac.aggregate_voltage`, `pv.ac.aggregate_current`, `pv.ac.frequency` | null |
+| `CumulativeEnergyExported` of `electrical_sensor` | `pv.energy.generated` of the PV system the inverter belongs to | null |
+| `ActivePower`, `Voltage`, `ActiveCurrent` of `electrical_sensor_dc` | `pv.dc.aggregate_power`, `pv.dc.aggregate_voltage`, `pv.dc.aggregate_current` | null |
+| `CumulativeEnergyExported` of `electrical_sensor_dc` | `pv.dc.aggregate_energy` | null |
+| `Accuracy` of `electrical_sensor` | `pv.accuracy.*` of the inverter, by measurement type | the declared accuracy below |
+| `Status`, `Order`, `Description`, `WiredCurrentType` | `equipment.power.source_status`, `.source_order`, `.source_description`, `.wired_current_type` | `Unspecified`, 0, `Solar`, AC |
+
+**Energy.** `pv.energy.generated` belongs to a PV system. It is the energy of the
+inverter only where the system has no other inverter; otherwise the attribute is
+null. A running total has the time of its observation as `EndTimestamp`.
+
+**Sign.** Power that a device takes in is positive in Matter. A power whose
+catalog entry names a direction keeps its sign or is negated. A power without a
+stated direction is null, and the report of the bridge names it.
+`pv.ac.aggregate_active_power` states none today. `pv.dc.aggregate_power` is
+generated power and is negated.
+
+**Accuracy.** A sensor has one accuracy entry for each value it carries. A member
+that no fact states has the widest range the data model admits, an error of up to
+100 percent and `Measured` false.
 
 **Folds and loss.** DC inputs (`pv.dimension.input`) and phases
-(`pv.dimension.phase`) fold into measurement entries of the parent endpoint.
-Each fold is a declared identity loss; the folded values stay in SemReg, MCP and
-GraphQL. Strings and arrays of the PV pack have no Solar Power counterpart in
-the target and are not composed.
+(`pv.dimension.phase`) fold into the aggregate values. Both are declared identity
+losses. The values of inputs, phases, strings and arrays stay in SemReg, MCP and
+GraphQL.
 
-**Unknown in the target.** Every other `pv.*` element, capability and operation
-row is `unknown` (`matter.unmapped.v1`). No table of this profile carries an
-encoder, inverse encoder, writable row or SemReg operation.
+**Unknown.** The device type lists TAGLIST for its Power Source and the target
+declares no tag for it, so the part carries none. The two sensors carry the
+Common Number tags 1 and 2.
+
+The conversions and declared values are those of the
+[Matter target](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/targets/matter-1.6.1-v1.md).
+The evidence is synthetic; no hardware run is recorded.

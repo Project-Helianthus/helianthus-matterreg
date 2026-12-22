@@ -164,7 +164,13 @@ func TestPilotKindResolvesOnceWithComposedIdentity(t *testing.T) {
 func TestProfilesReturnsEveryKindWithoutSharingRows(t *testing.T) {
 	source, err := NewSource([]Profile{
 		{Kind: "synthetic.z", Attributes: []AttributeRow{{Name: "last"}}},
-		{Kind: "synthetic.a", Attributes: []AttributeRow{{Name: "first", Symbols: map[string]uint64{"one": 1}}}},
+		{
+			Kind: "synthetic.a",
+			Attributes: []AttributeRow{{
+				Name: "first", Symbols: map[string]uint64{"one": 1}, Via: []Hop{{Relation: "one"}}, Sign: &Sign{Import: []string{"one"}, Export: []string{"one"}},
+			}},
+			Parts: []PartSpec{{Role: "part", DeviceTypeID: 0x0510, Count: 1, Each: &Each{Kind: "one", Path: []Hop{{Relation: "one"}}}}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -174,9 +180,16 @@ func TestProfilesReturnsEveryKindWithoutSharingRows(t *testing.T) {
 		t.Fatalf("profiles = %+v, want both kinds in order", profiles)
 	}
 	profiles[0].Attributes[0].Name = "changed"
-	profiles[0].Attributes[0].Symbols["one"] = 2
+	row, each := &profiles[0].Attributes[0], profiles[0].Parts[0].Each
+	row.Symbols["one"] = 2
+	row.Via[0].Relation, row.Sign.Import[0], row.Sign.Export[0] = "changed", "changed", "changed"
+	each.Kind, each.Path[0].Relation = "changed", "changed"
 	profile, ok := source.Lookup("synthetic.a")
 	if !ok || profile.Attributes[0].Name != "first" || profile.Attributes[0].Symbols["one"] != 1 {
 		t.Fatalf("profile enumeration shared attribute storage: %+v", profile)
+	}
+	row, each = &profile.Attributes[0], profile.Parts[0].Each
+	if row.Via[0].Relation != "one" || row.Sign.Import[0] != "one" || row.Sign.Export[0] != "one" || each.Kind != "one" || each.Path[0].Relation != "one" {
+		t.Fatalf("profile enumeration shared the storage of a rule: %+v %+v %+v", row.Via, row.Sign, each)
 	}
 }
