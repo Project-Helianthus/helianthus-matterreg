@@ -551,6 +551,40 @@ func TestOwnFactIsPreferredAndPhasesAreNotSummed(t *testing.T) {
 	}
 }
 
+func TestOnePhaseDoesNotStandForItsInverterWhenAnotherHasNoValue(t *testing.T) {
+	f := newFixture(t)
+	ctx := bounded(t)
+	input := newRelationInput()
+	input.Publish([]nodetest.Item{
+		{ID: "inv-first", Kind: inverterKind}, {ID: "inv-last", Kind: inverterKind}, {ID: "inv-single", Kind: inverterKind},
+		phase("phase-first-one", text("29515")), phase("phase-first-two", nil),
+		phase("phase-last-one", nil), phase("phase-last-two", text("29515")),
+		phase("phase-single", text("29515")),
+	}, []nodetest.Relation{
+		{Definition: "synthetic.contains", From: "inv-first", To: "phase-first-one"},
+		{Definition: "synthetic.contains", From: "inv-first", To: "phase-first-two"},
+		{Definition: "synthetic.contains", From: "inv-last", To: "phase-last-one"},
+		{Definition: "synthetic.contains", From: "inv-last", To: "phase-last-two"},
+		{Definition: "synthetic.contains", From: "inv-single", To: "phase-single"},
+	})
+	bridge := startOn(ctx, t, f, input, inverterProfile())
+	report, err := bridge.Refresh(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Endpoints) != 3 || len(report.Refused) != 0 {
+		t.Fatalf("endpoints %+v refused %+v", report.Endpoints, report.Refused)
+	}
+	_, pair := f.Commission(ctx)
+	numbers := nodetest.RootNumbers(bridge, "inv-first", "inv-last", "inv-single")
+	for id, wantNull := range map[string]bool{"inv-first": true, "inv-last": true, "inv-single": false} {
+		got, null := nodetest.ReadInt(ctx, t, f.Site, pair, numbers[id], nodetest.ClusterTemperature, nodetest.AttrMeasured)
+		if null != wantNull || (!null && got != 2200) {
+			t.Errorf("%s reads %d null=%v, want null=%v", id, got, null, wantNull)
+		}
+	}
+}
+
 func TestAbsentFactIsMissingAndAFactWithoutAValueIsNull(t *testing.T) {
 	f := newFixture(t)
 	ctx := bounded(t)

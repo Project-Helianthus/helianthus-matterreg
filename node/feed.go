@@ -289,13 +289,17 @@ func RelationKey(definition, from, to string) string {
 
 // collectValues reads the value of each row from the resource's own facts. Only
 // a row that none of them states is read from the facts of the resources it
-// contains; those are never summed.
+// contains. Several contained facts are never summed, and none of them stands
+// for the whole: the row then has no usable value, however many of them have one.
 func collectValues(resource *Resource, profile composition.Profile, own, contained []graph.LensFact) {
 	eachFact(profile, func(role string, row composition.AttributeRow) {
 		selector := Selector{PartRole: role, ClusterID: row.ClusterID, AttributeID: row.AttributeID, Field: row.Field}
 		facts := matching(row, own)
 		if len(facts) == 0 {
 			facts = matching(row, contained)
+			if len(facts) > 1 {
+				return
+			}
 		}
 		if len(facts) == 0 {
 			resource.Absent[selector] = struct{}{}
