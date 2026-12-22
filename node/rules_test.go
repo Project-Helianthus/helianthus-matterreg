@@ -3,9 +3,11 @@ package node
 import (
 	"errors"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -420,7 +422,7 @@ func TestTheZoneIsThatOfTheOneMeter(t *testing.T) {
 		"own fact":       {[]graph.LensRelation{relation(same)}, []graph.LensFact{stated("r", "a.zone", plainText("+02:00"))}, false},
 		"not a text":     {[]graph.LensRelation{relation(same)}, []graph.LensFact{stated("meter", "a.zone", boolean(true))}, false},
 	} {
-		if _, ok := zonesOf("r", graph.LensResult{Relations: tc.relations, Facts: tc.facts})("a.zone"); ok != tc.want {
+		if _, ok := zonesOf("r", newSite(graph.LensResult{Relations: tc.relations, Facts: tc.facts}, graph.LensResult{}))("a.zone"); ok != tc.want {
 			t.Errorf("%s: %v", name, ok)
 		}
 	}
@@ -558,5 +560,289 @@ func TestARefusedRefreshKeepsTheWrite(t *testing.T) {
 	b.updateValues(map[string]plan{"r": {values: values}}, &report)
 	if got := server.held[0x0012]; got != int16(2250) {
 		t.Errorf("the server holds %v, want the value read back", got)
+	}
+}
+
+func joinedBy(definition, from, to string) graph.LensRelation {
+	return graph.LensRelation{
+		Definition: semreg.PackElement(semreg.DefinitionRef{ID: semreg.DefinitionID(definition)}), From: semreg.ResourceID(from), To: semreg.ResourceID(to),
+		InPlane: true, CoreType: graph.CoreGroups, Orientation: graph.OrientationAsCore,
+	}
+}
+
+func contains(from, to string) graph.LensRelation {
+	out := joinedBy("a.contains", from, to)
+	out.CoreType = graph.CoreContains
+	return out
+}
+
+// Each part of the sign reference is varied alone. Mutations caught: a value
+// without a stated direction kept, export kept or import negated, the candidate
+// of the lens changed in place.
+func TestTheSignOfAValueFollowsItsStatedDirection(t *testing.T) {
+	row := composition.AttributeRow{Sign: &composition.Sign{Import: []string{"a.supplies"}, Export: []string{"a.generates"}}}
+	along := func(id string) *graph.LensSign {
+		ref := semreg.PackElement(semreg.DefinitionRef{ID: semreg.DefinitionID(id)})
+		return &graph.LensSign{Relation: &ref}
+	}
+	native := along("a.supplies")
+	native.NativeConvention = true
+	power := quantity("1500", 0, "unit.watt")
+	for name, tc := range map[string]struct {
+		row   composition.AttributeRow
+		sign  *graph.LensSign
+		value semreg.Value
+		want  string
+		err   error
+	}{
+		"no rule":          {composition.AttributeRow{}, nil, power, "1500", nil},
+		"import":           {row, along("a.supplies"), power, "1500", nil},
+		"export":           {row, along("a.generates"), power, "-1500", nil},
+		"negative export":  {row, along("a.generates"), quantity("-2", 0, "unit.watt"), "2", nil},
+		"zero":             {row, along("a.generates"), quantity("0", 0, "unit.watt"), "0", nil},
+		"another relation": {row, along("a.other"), power, "", ErrSign},
+		"native":           {row, native, power, "", ErrSign},
+		"no relation":      {row, &graph.LensSign{}, power, "", ErrSign},
+		"no reference":     {row, nil, power, "", ErrSign},
+		"not a quantity":   {row, along("a.generates"), boolean(true), "", ErrKind},
+		"not a number":     {row, along("a.generates"), quantity("x", 0, "unit.watt"), "", ErrNumber},
+	} {
+		value := tc.value
+		got, err := signed(tc.row, graph.LensFact{Sign: tc.sign}, semreg.FactCandidate{Value: &value})
+		if !errors.Is(err, tc.err) || (err == nil && got.Value.Quantity.Number.Coefficient != tc.want) {
+			t.Errorf("%s: %+v, %v; want %s, %v", name, got.Value, err, tc.want, tc.err)
+		}
+		if !reflect.DeepEqual(value, tc.value) {
+			t.Errorf("%s: the value of the lens changed", name)
+		}
+	}
+}
+
+// Mutations caught: the length of a text counted in characters, an exclusive
+// bound, another clock taken, a time before or after the epoch wrapped.
+func TestTextsAndTimesHaveBounds(t *testing.T) {
+	text := composition.AttributeRow{Encoder: encoderText, Round: &composition.Range{Minimum: 1, Maximum: 4}}
+	unbounded := composition.AttributeRow{Encoder: encoderText}
+	epoch := composition.AttributeRow{Encoder: encoderEpochSecond}
+	at := func(when time.Time, nanoseconds int64) semreg.Value {
+		held := point(when)
+		held.UnixNanoseconds = semreg.Int64(strconv.FormatInt(when.Unix()*int64(time.Second)+nanoseconds, 10))
+		return semreg.Value{Kind: semreg.ValueTime, Time: &held}
+	}
+	other := at(matterEpoch, 0)
+	other.Time.ClockID = "clock.other"
+	last := matterEpoch.Add(math.MaxUint32 * time.Second)
+	for name, tc := range map[string]struct {
+		row   composition.AttributeRow
+		value semreg.Value
+		want  any
+		err   error
+	}{
+		"text":              {text, plainText("AAA"), "AAA", nil},
+		"longest text":      {text, plainText("AAAA"), "AAAA", nil},
+		"too long":          {text, plainText("AAAAA"), nil, ErrBounds},
+		"too many bytes":    {text, plainText("ééé"), nil, ErrBounds},
+		"empty":             {text, plainText(""), nil, ErrBounds},
+		"no bounds":         {unbounded, plainText(""), "", nil},
+		"not a text":        {text, boolean(true), nil, ErrKind},
+		"epoch":             {epoch, at(matterEpoch, 0), int64(0), nil},
+		"nearest below":     {epoch, at(matterEpoch, 5_400_000_000), int64(5), nil},
+		"nearest above":     {epoch, at(matterEpoch, 5_600_000_000), int64(6), nil},
+		"last second":       {epoch, at(last, 0), int64(math.MaxUint32), nil},
+		"after the last":    {epoch, at(last, int64(time.Second)), nil, ErrClock},
+		"before the epoch":  {epoch, at(matterEpoch, -int64(time.Second)), nil, ErrClock},
+		"another clock":     {epoch, other, nil, ErrClock},
+		"not a time":        {epoch, boolean(true), nil, ErrKind},
+		"a text, not a set": {epoch, plainText("5"), nil, ErrKind},
+	} {
+		got, err := encode(tc.row, tc.value)
+		if !errors.Is(err, tc.err) || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %v, %v; want %v, %v", name, got, err, tc.want, tc.err)
+		}
+	}
+	when := matterEpoch.Add(90 * time.Second)
+	got, err := facts{}.encodeCandidate(composition.AttributeRow{Encoder: encoderObservationTime}, semreg.FactCandidate{Times: semreg.Times{ReceivedAt: point(when)}})
+	if err != nil || got != int64(90) {
+		t.Errorf("the time of an observation without a zone: %v, %v", got, err)
+	}
+}
+
+// Every member of a hop and of the relation is varied alone. Mutations caught:
+// another definition or direction followed, a relation outside the plane
+// followed, one of several resources chosen on the way, Sole ignored.
+func TestAPathFollowsOneRelationAtATime(t *testing.T) {
+	outside := joinedBy("a.meter", "grid", "hidden")
+	outside.InPlane = false
+	s := newSite(graph.LensResult{Relations: []graph.LensRelation{
+		joinedBy("a.meter", "grid", "meter"), joinedBy("a.meter", "grid", "meter"), outside,
+		joinedBy("a.feeder", "grid", "feeder"), joinedBy("a.circuit", "feeder", "one"), joinedBy("a.circuit", "feeder", "two"), joinedBy("a.phase", "one", "phase"),
+		joinedBy("a.system", "system", "left"), joinedBy("a.system", "system", "right"), joinedBy("a.system", "single", "alone"),
+	}}, graph.LensResult{})
+	hop := func(relation string) composition.Hop { return composition.Hop{Relation: relation} }
+	back := composition.Hop{Relation: "a.system", Back: true}
+	sole := composition.Hop{Relation: "a.system", Back: true, Sole: true}
+	for name, tc := range map[string]struct {
+		from string
+		hops []composition.Hop
+		ends []string
+		path []string
+	}{
+		"one":               {"grid", []composition.Hop{hop("a.meter")}, []string{"meter"}, nil},
+		"another relation":  {"grid", []composition.Hop{hop("a.other")}, nil, nil},
+		"another start":     {"feeder", []composition.Hop{hop("a.meter")}, nil, nil},
+		"the wrong way":     {"meter", []composition.Hop{hop("a.meter")}, nil, nil},
+		"back":              {"left", []composition.Hop{back}, []string{"system"}, nil},
+		"back, not alone":   {"left", []composition.Hop{sole}, nil, nil},
+		"back, alone":       {"alone", []composition.Hop{sole}, []string{"single"}, nil},
+		"several at an end": {"grid", []composition.Hop{hop("a.feeder"), hop("a.circuit")}, []string{"one", "two"}, []string{"a.feeder:grid>feeder"}},
+		"several on a way":  {"grid", []composition.Hop{hop("a.feeder"), hop("a.circuit"), hop("a.phase")}, nil, nil},
+	} {
+		ends, path := s.follow(tc.from, tc.hops)
+		var got []string
+		for _, end := range ends {
+			got = append(got, end.id)
+		}
+		if !slices.Equal(got, tc.ends) || !slices.Equal(path, tc.path) {
+			t.Errorf("%s: %v by %v, want %v by %v", name, got, path, tc.ends, tc.path)
+		}
+	}
+}
+
+// Mutations caught: the contained resources and those of the path added up, a
+// resource of another kind taken, the walk stopped at the first level, a cycle
+// followed for ever, a part for a resource without a fact, the facts of one
+// phase read for another.
+func TestARepeatedPartStandsForEachResourceOfItsKind(t *testing.T) {
+	kinds := func(pairs ...string) (out []graph.LensResource) {
+		for i := 0; i < len(pairs); i += 2 {
+			out = append(out, graph.LensResource{Resource: semreg.Resource{ResourceID: semreg.ResourceID(pairs[i]), Kind: semreg.DefinitionID(pairs[i+1])}})
+		}
+		return out
+	}
+	resources := kinds("grid", "k.grid", "box", "k.box", "inner", "k.phase", "outer", "k.phase", "empty", "k.phase")
+	power := func(id string) graph.LensFact { return stated(id, "a.power", boolean(true)) }
+	profile := composition.Profile{Parts: []composition.PartSpec{{
+		Role: "phase", Each: &composition.Each{Kind: "k.phase", Path: []composition.Hop{{Relation: "a.phase"}}},
+		Attributes: []composition.AttributeRow{{Origin: composition.OriginSemreg, Element: "a.power", Own: true}},
+	}}}
+	containing := []graph.LensRelation{contains("grid", "box"), contains("box", "inner"), contains("inner", "grid"), contains("box", "empty")}
+	related := []graph.LensRelation{joinedBy("a.phase", "grid", "outer"), joinedBy("a.phase", "grid", "box")}
+	for name, tc := range map[string]struct {
+		relations []graph.LensRelation
+		facts     []graph.LensFact
+		roles     []string
+		path      []string
+	}{
+		"contained":           {containing, []graph.LensFact{power("inner"), power("box")}, []string{"phase:inner"}, []string{"a.contains:grid>box", "a.contains:box>inner"}},
+		"contained first":     {slices.Concat(containing, related), []graph.LensFact{power("inner"), power("outer")}, []string{"phase:inner"}, []string{"a.contains:grid>box", "a.contains:box>inner"}},
+		"related":             {related, []graph.LensFact{power("outer"), power("box")}, []string{"phase:outer"}, []string{"a.phase:grid>outer"}},
+		"none states a value": {containing, []graph.LensFact{stated("inner", "a.other", boolean(true))}, nil, nil},
+		"no relation":         {nil, []graph.LensFact{power("inner")}, nil, nil},
+	} {
+		s := newSite(graph.LensResult{Resources: resources, Relations: tc.relations, Facts: tc.facts}, graph.LensResult{})
+		e := s.expand("grid", profile)
+		var roles []string
+		for _, part := range e.profile.Parts {
+			roles = append(roles, part.Role)
+			subject := strings.TrimPrefix(part.Role, "phase:")
+			if part.Each != nil || len(e.parts[part.Role]) != 1 || string(e.parts[part.Role][0].Subject) != subject || !e.used[subject]["a.power"] {
+				t.Errorf("%s: part %+v with %+v", name, part, e.parts[part.Role])
+			}
+		}
+		if !slices.Equal(roles, tc.roles) || !slices.Equal(e.relations, tc.path) {
+			t.Errorf("%s: %v by %v, want %v by %v", name, roles, e.relations, tc.roles, tc.path)
+		}
+	}
+	if len(profile.Parts) != 1 || profile.Parts[0].Each == nil {
+		t.Fatalf("the profile of the kind changed: %+v", profile.Parts)
+	}
+}
+
+// Mutations caught: a row with hops read from the resource itself or from what
+// it contains, a repeated part read from the resource of the profile.
+func TestARowWithHopsReadsOnlyTheirEnd(t *testing.T) {
+	via := composition.AttributeRow{Origin: composition.OriginSemreg, Element: "a.power", Via: []composition.Hop{{Relation: "a.meter"}}}
+	mine, theirs := stated("r", "a.power", boolean(true)), stated("meter", "a.power", boolean(false))
+	f := facts{own: []graph.LensFact{mine}, contained: []graph.LensFact{mine}, via: map[string][]graph.LensFact{hopsKey(via.Via): {theirs}}}
+	if found, usable := f.stating(via); !usable || len(found) != 1 || found[0].Subject != "meter" {
+		t.Errorf("read %+v", found)
+	}
+	other := via
+	other.Via = []composition.Hop{{Relation: "a.meter", Back: true}}
+	if found, usable := f.stating(other); !usable || len(found) != 0 {
+		t.Errorf("other hops read %+v", found)
+	}
+	if names(composition.Profile{Attributes: []composition.AttributeRow{via}}, mine.Key) {
+		t.Error("a row with hops names the fact of a contained resource")
+	}
+	f.parts = map[string][]graph.LensFact{"phase:one": {theirs}}
+	if at := f.at("phase:one"); len(at.own) != 1 || at.own[0].Subject != "meter" || at.contained != nil {
+		t.Errorf("a repeated part reads %+v and %+v", at.own, at.contained)
+	}
+	if at := f.at("sensor"); at.own[0].Subject != "r" || len(at.contained) != 1 {
+		t.Errorf("another part reads %+v", at.own)
+	}
+}
+
+// Mutations caught: an optional part served without a fact, one fed only by
+// another resource, a repeated part served as it stands, a part below another
+// one not looked at.
+func TestAnOptionalPartNeedsAFactOfItsOwn(t *testing.T) {
+	row := func(element string, hops ...composition.Hop) composition.AttributeRow {
+		return composition.AttributeRow{ClusterID: 0x0090, AttributeID: 8, Name: "ActivePower", Origin: composition.OriginSemreg, Element: element, Nullable: true, Via: hops}
+	}
+	part := func(role string, optional bool, rows ...composition.AttributeRow) composition.PartSpec {
+		return composition.PartSpec{Role: role, DeviceTypeID: 0x0510, Revision: 1, Count: 1, Optional: optional, Attributes: rows}
+	}
+	repeated := part("repeated", false, row("a.known"))
+	repeated.Each = &composition.Each{Kind: "k"}
+	outer := part("outer", false)
+	outer.Children = []composition.PartSpec{part("inner-known", true, row("a.known")), part("inner-unknown", true, row("a.unknown"))}
+	parts, err := classifyParts([]composition.PartSpec{
+		part("known", true, row("a.known")), part("unknown", true, row("a.unknown")), part("required", false, row("a.unknown")),
+		part("elsewhere", true, row("a.known", composition.Hop{Relation: "a.meter"})), repeated, outer,
+	}, func(_ Selector, element string) bool { return element == "a.known" }, nothingKnown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roles []string
+	for _, one := range parts {
+		roles = append(roles, one.Role)
+		for _, child := range one.Children {
+			roles = append(roles, child.Role)
+		}
+	}
+	if want := []string{"known", "required", "outer", "inner-known"}; !slices.Equal(roles, want) {
+		t.Fatalf("parts %v, want %v", roles, want)
+	}
+}
+
+// Mutations caught: a single part numbered, parts of two device types numbered
+// together, a part without an ordinal row numbered, the order of the profile
+// used, the parts below a part left out.
+func TestPartsOfOneDeviceTypeAreNumbered(t *testing.T) {
+	part := func(role string, deviceType uint32, ordinal bool) *partRows {
+		return &partRows{Role: role, DeviceTypeID: deviceType, HasOrdinal: ordinal, TagNamespace: 7}
+	}
+	root := &partRows{Children: []*partRows{part("c", 1, true), part("a", 1, true), part("b", 1, false), part("d", 2, true)}}
+	root.Children[3].Children = []*partRows{part("e", 1, true), part("f", 1, true)}
+	numberParts(root)
+	got := map[string][]uint8{}
+	var walk func([]*partRows)
+	walk = func(parts []*partRows) {
+		for _, one := range parts {
+			got[one.Role] = nil
+			for _, tag := range one.Tags {
+				if tag.NamespaceId != 7 {
+					t.Errorf("%s: namespace %d", one.Role, tag.NamespaceId)
+				}
+				got[one.Role] = append(got[one.Role], tag.Tag)
+			}
+			walk(one.Children)
+		}
+	}
+	walk(root.Children)
+	if want := map[string][]uint8{"a": {1}, "b": nil, "c": {2}, "d": nil, "e": {1}, "f": {2}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("numbers %v, want %v", got, want)
 	}
 }

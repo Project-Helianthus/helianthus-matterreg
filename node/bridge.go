@@ -67,9 +67,10 @@ const (
 // it carries, the relation keys it was composed from and the encoded value of
 // each served attribute.
 //
-// Contained lists the resources whose facts it carries because it contains
-// them. Absent names the rows no fact states although the resource carries the
-// row's element. ValueRefusals names the values that were not encoded.
+// Contained lists the resources whose facts it carries because it contains them
+// or a relation its profile names leads to them. Absent names the rows no fact
+// states although the resource carries the row's element. ValueRefusals names
+// the values that were not encoded.
 type Resource struct {
 	ID           string
 	Kind         string
@@ -84,6 +85,9 @@ type Resource struct {
 	ValueRefusals []ValueRefusal
 
 	facts facts
+	// profile is the profile of the kind with its repeated parts, nil for a
+	// resource that was not read from a lens.
+	profile *composition.Profile
 }
 
 // PartReport is the report of one protocol part.
@@ -96,8 +100,8 @@ type PartReport struct {
 }
 
 // EndpointReport is the composition record of one endpoint. ResourceIDs starts
-// with the resource the endpoint stands for; the resources it contains whose
-// facts it carries follow.
+// with the resource the endpoint stands for; the other resources whose facts it
+// carries follow.
 type EndpointReport struct {
 	ResourceIDs  []string
 	RelationKeys []string
@@ -411,6 +415,9 @@ func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Sel
 	if !ok {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "no composition profile for kind " + r.Kind}
 	}
+	if r.profile != nil {
+		profile = *r.profile
+	}
 	rows, err := classifyFed(profile, func(selector Selector, element string) bool {
 		_, ok := admitted[element]
 		_, absent := r.Absent[selector]
@@ -459,22 +466,46 @@ func numberEndpoints(plans map[string]plan) {
 		if p.rows.HasOrdinal {
 			byType[p.rows.DeviceTypeID] = append(byType[p.rows.DeviceTypeID], id)
 		}
+		numberParts(p.rows)
 	}
 	for _, ids := range byType {
-		if len(ids) < 2 {
-			continue
-		}
 		sort.Strings(ids)
+		siblings := make([]*partRows, len(ids))
 		for i, id := range ids {
-			rows := plans[id].rows
-			rows.Tags = []device.SemanticTag{{
-				MfgCode: spec.NullOf[uint16](), NamespaceId: descriptordef.Namespace(rows.TagNamespace), Tag: uint8(i + 1),
-			}}
+			siblings[i] = plans[id].rows
 		}
+		numberSiblings(siblings)
 	}
 	for id, p := range plans {
 		p.shape = shapeOf(p.resource.Kind, p.rows)
 		plans[id] = p
+	}
+}
+
+// numberParts numbers the parts below an endpoint in the same way, in the order
+// of their roles.
+func numberParts(rows *partRows) {
+	byType := map[uint32][]*partRows{}
+	for _, child := range rows.Children {
+		if child.HasOrdinal {
+			byType[child.DeviceTypeID] = append(byType[child.DeviceTypeID], child)
+		}
+		numberParts(child)
+	}
+	for _, siblings := range byType {
+		sort.Slice(siblings, func(i, j int) bool { return siblings[i].Role < siblings[j].Role })
+		numberSiblings(siblings)
+	}
+}
+
+func numberSiblings(siblings []*partRows) {
+	if len(siblings) < 2 {
+		return
+	}
+	for i, rows := range siblings {
+		rows.Tags = []device.SemanticTag{{
+			MfgCode: spec.NullOf[uint16](), NamespaceId: descriptordef.Namespace(rows.TagNamespace), Tag: uint8(i + 1),
+		}}
 	}
 }
 

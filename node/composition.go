@@ -11,6 +11,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"thingfabric.dev/go-fabric/cluster/spec"
+	"thingfabric.dev/go-fabric/cluster/spec/energyevse"
 	"thingfabric.dev/go-fabric/cluster/spec/groups"
 	"thingfabric.dev/go-fabric/cluster/spec/identify"
 	"thingfabric.dev/go-fabric/cluster/spec/pumpconfigurationandcontrol"
@@ -46,7 +47,9 @@ type Mount struct {
 	Commands map[Selector][]composition.CommandRow
 	Servers  map[string]map[uint32]spec.AttributeSetter
 	root     *device.Device
-	ports    *CommandPorts
+	// below are the parts of the root that its device type does not name.
+	below []*device.Device
+	ports *CommandPorts
 
 	mu      sync.Mutex
 	written map[Selector]bool
@@ -157,7 +160,13 @@ func (m *Mount) settleWrites(srv contract.ClusterServer, cluster Selector) (begi
 }
 
 // Spec implements the SDK's node.Endpoint.
-func (m *Mount) Spec() endpoint.Spec { return m.root.Spec() }
+func (m *Mount) Spec() endpoint.Spec {
+	spec := m.root.Spec()
+	for _, part := range m.below {
+		spec.Parts = append(spec.Parts, part.Spec())
+	}
+	return spec
+}
 
 // composeEndpoint builds the endpoint for one resource from the classified
 // rows of its profile: the root and, recursively, the typed parts.
@@ -218,6 +227,13 @@ func composePart(resourceID string, rows *partRows, initial map[Selector]Value, 
 		if err != nil {
 			return nil, err
 		}
+		// The root of a resource is also a bridged node, which can have parts of any
+		// device type. A device does not know that of itself and refuses a sensor
+		// below a sensor.
+		if rows.Role == "" && child.DeviceTypeID == rows.DeviceTypeID {
+			mount.below = append(mount.below, part)
+			continue
+		}
 		if err := built.AddPart(part); err != nil {
 			return nil, err
 		}
@@ -274,8 +290,8 @@ func declarations(rows *partRows, initial map[Selector]Value) ([]device.Declarat
 			}
 			out = append(out, device.HostServer(srv))
 			continue
-		case pumpconfigurationandcontrol.ClusterID:
-			srv, err := newPump(rows.Features[id], byCluster[id])
+		case pumpconfigurationandcontrol.ClusterID, energyevse.ClusterID:
+			srv, err := newRepeating(spec.Lookup(id), rows.Features[id], byCluster[id])
 			if err != nil {
 				return nil, err
 			}
@@ -405,39 +421,40 @@ func (s *thermostatServer) OnAttributeChange(report func(contract.Change)) func(
 	})
 }
 
-// pumpServer is the SDK's generic server of Pump Configuration and Control, whose
-// operation mode a controller writes.
-type pumpServer struct {
+// repeatingServer is the SDK's generic server of a cluster with an attribute a
+// controller writes: the operation mode of a pump or the user's limit of a
+// charger. A command without a handler is not accepted.
+type repeatingServer struct {
 	*spec.Server
 	repeated repeats
 }
 
-func newPump(features uint32, initial map[uint32]any) (*pumpServer, error) {
-	server, err := spec.NewServer(pumpconfigurationandcontrol.Definition, spec.Options{
+func newRepeating(definition *spec.Cluster, features uint32, initial map[uint32]any) (*repeatingServer, error) {
+	server, err := spec.NewServer(definition, spec.Options{
 		Features: features, Attributes: slices.Sorted(maps.Keys(initial)),
-	}, spec.ServerConfig{Initial: initial})
+	}, spec.ServerConfig{Initial: initial, Unimplemented: true})
 	if err != nil {
-		return nil, fmt.Errorf("pump configuration and control: %w", err)
+		return nil, fmt.Errorf("%s: %w", definition.Name, err)
 	}
-	return &pumpServer{Server: server}, nil
+	return &repeatingServer{Server: server}, nil
 }
 
-func (s *pumpServer) repeats() *repeats { return &s.repeated }
+func (s *repeatingServer) repeats() *repeats { return &s.repeated }
 
 // MatterWrite implements contract.ClusterServer.
-func (s *pumpServer) MatterWrite(ctx context.Context, id uint32, value any) error {
+func (s *repeatingServer) MatterWrite(ctx context.Context, id uint32, value any) error {
 	_, err := s.MatterWriteCommit(ctx, id, value)
 	return err
 }
 
 // MatterWriteChanged is MatterWrite that reports whether an attribute changed.
-func (s *pumpServer) MatterWriteChanged(ctx context.Context, id uint32, value any) (bool, error) {
+func (s *repeatingServer) MatterWriteChanged(ctx context.Context, id uint32, value any) (bool, error) {
 	changed, err := s.MatterWriteCommit(ctx, id, value)
 	return len(changed) > 0, err
 }
 
 // MatterWriteCommit is MatterWrite that names the attributes that changed.
-func (s *pumpServer) MatterWriteCommit(ctx context.Context, id uint32, value any) ([]uint32, error) {
+func (s *repeatingServer) MatterWriteCommit(ctx context.Context, id uint32, value any) ([]uint32, error) {
 	var changed []uint32
 	err := s.repeated.write(ctx, id, value, func(ctx context.Context) (err error) {
 		changed, err = s.Server.MatterWriteCommit(ctx, id, value)

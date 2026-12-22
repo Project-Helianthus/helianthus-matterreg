@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"thingfabric.dev/go-fabric/cluster/spec"
+	"thingfabric.dev/go-fabric/cluster/spec/energyevsemode"
 	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
 	"thingfabric.dev/go-fabric/cluster/spec/waterheatermode"
 	"thingfabric.dev/go-fabric/contract"
@@ -97,12 +99,16 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 			return write(row, dispatcher.Change(ctx, row, attrID, value))
 		}
 	}
-	if len(rows) == 0 {
+	chargerMode := srv.MatterClusterID() == energyevsemode.ClusterID
+	if len(rows) == 0 && !chargerMode {
 		return nil
 	}
 	registrar, ok := srv.(spec.CommandRegistrar)
 	if !ok {
 		return fmt.Errorf("%w: %T", errNoHandler, srv)
+	}
+	if chargerMode {
+		return registrar.Handle(energyevsemode.CmdChangeToMode, keepMode(srv))
 	}
 	for _, row := range rows {
 		handler := func(ctx context.Context, fields any) (any, error) { return nil, dispatcher.Invoke(ctx, row, fields) }
@@ -163,6 +169,28 @@ func changeToMode(change func(ctx context.Context, fields any) error) spec.Comma
 			return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusUnsupportedMode, StatusText: "the mode is not offered"}, nil
 		}
 		return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusGenericFailure, StatusText: "the mode was not changed"}, nil
+	}
+}
+
+// keepMode answers ChangeToMode of a charger, whose mode no operation changes. A
+// request for the present mode is a success, one for another mode the charger has
+// is not possible now, and any other is not supported.
+func keepMode(srv contract.ClusterServer) spec.CommandHandler {
+	return func(_ context.Context, fields any) (any, error) {
+		request, ok := spec.RequestOf[energyevsemode.ChangeToModeRequest](fields)
+		if !ok {
+			return nil, fmt.Errorf("node: ChangeToMode of %T", fields)
+		}
+		present, _ := srv.MatterRead(energyevsemode.AttrCurrentMode)
+		if mode, ok := number(present); ok && mode == int64(request.NewMode) {
+			return energyevsemode.ChangeToModeResponse{Status: energyevsemode.ModeChangeStatusSuccess}, nil
+		}
+		supported, _ := srv.MatterRead(energyevsemode.AttrSupportedModes)
+		modes, _ := supported.(spec.List[energyevsemode.ModeOptionStruct])
+		if slices.ContainsFunc(modes, func(option energyevsemode.ModeOptionStruct) bool { return option.Mode == request.NewMode }) {
+			return energyevsemode.ChangeToModeResponse{Status: energyevsemode.ModeChangeStatusInvalidInMode, StatusText: "no charging target can be followed"}, nil
+		}
+		return energyevsemode.ChangeToModeResponse{Status: energyevsemode.ModeChangeStatusUnsupportedMode, StatusText: "the mode is not offered"}, nil
 	}
 }
 

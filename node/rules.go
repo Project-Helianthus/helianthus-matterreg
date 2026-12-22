@@ -25,10 +25,21 @@ const clockUTC semreg.DefinitionID = "clock.utc"
 
 // facts are the facts one resource is served from: its own and those of the
 // resources it contains. zone reads the time zone of the resource's meter from
-// the element a row names.
+// the element a row names. via holds the facts of the resource at the end of the
+// hops of a row, by hopsKey, and parts those of the resource each repeated part
+// stands for, by its role.
 type facts struct {
 	own, contained []graph.LensFact
 	zone           func(element string) (*time.Location, bool)
+	via, parts     map[string][]graph.LensFact
+}
+
+// at returns the facts that feed the rows of a part.
+func (f facts) at(role string) facts {
+	if own, ok := f.parts[role]; ok {
+		f.own, f.contained = own, nil
+	}
+	return f
 }
 
 // published reports whether the resource itself publishes a fact of element.
@@ -49,6 +60,9 @@ func (f facts) value(element string) (semreg.Value, bool) {
 // resource's own facts states is read from the resources it contains, and
 // several contained facts state nothing usable.
 func (f facts) stating(row composition.AttributeRow) (found []graph.LensFact, usable bool) {
+	if len(row.Via) > 0 {
+		return matching(row, f.via[hopsKey(row.Via)]), true
+	}
 	if found = matching(row, f.own); len(found) > 0 || row.Own {
 		return found, true
 	}
@@ -88,6 +102,34 @@ func (f facts) encodeCandidate(row composition.AttributeRow, candidate semreg.Fa
 	return encode(row, *candidate.Value)
 }
 
+// signed takes the value of a row with a sign rule to the sign of its attribute,
+// by the sign reference the catalog gives the fact.
+func signed(row composition.AttributeRow, fact graph.LensFact, candidate semreg.FactCandidate) (semreg.FactCandidate, error) {
+	if row.Sign == nil {
+		return candidate, nil
+	}
+	if fact.Sign == nil || fact.Sign.NativeConvention || fact.Sign.Relation == nil {
+		return candidate, ErrSign
+	}
+	relation := string(fact.Sign.Relation.ID)
+	switch {
+	case slices.Contains(row.Sign.Import, relation):
+		return candidate, nil
+	case !slices.Contains(row.Sign.Export, relation):
+		return candidate, fmt.Errorf("%w: %s", ErrSign, relation)
+	case candidate.Value.Kind != semreg.ValueQuantity || candidate.Value.Quantity == nil:
+		return candidate, fmt.Errorf("%w: want a quantity", ErrKind)
+	}
+	quantity := *candidate.Value.Quantity
+	coefficient, ok := new(big.Int).SetString(quantity.Number.Coefficient, 10)
+	if !ok {
+		return candidate, fmt.Errorf("%w: coefficient", ErrNumber)
+	}
+	quantity.Number.Coefficient = coefficient.Neg(coefficient).String()
+	candidate.Value = &semreg.Value{Kind: semreg.ValueQuantity, Quantity: &quantity}
+	return candidate, nil
+}
+
 func lastPart(name string) string { return name[strings.LastIndex(name, ".")+1:] }
 
 // offers reports whether a symbol set holds a symbol, by the last part of their
@@ -111,6 +153,9 @@ func (f facts) encodeTime(row composition.AttributeRow, times semreg.Times) (any
 	nanoseconds, err := strconv.ParseInt(string(at.UnixNanoseconds), 10, 64)
 	if at.ClockID != clockUTC || err != nil {
 		return nil, ErrTime
+	}
+	if row.Zone == "" && row.Encoder == encoderObservationTime {
+		return epochSeconds(time.Unix(0, nanoseconds).Unix())
 	}
 	zone, ok := f.zone(row.Zone)
 	if !ok {
@@ -155,10 +200,10 @@ func zoneOf(text string) (*time.Location, bool) {
 
 // zonesOf returns the reader of the time zone of the one meter that measures a
 // resource. It finds nothing without a meter or with several.
-func zonesOf(id string, lens graph.LensResult) func(string) (*time.Location, bool) {
+func zonesOf(id string, site *site) func(string) (*time.Location, bool) {
 	return func(element string) (*time.Location, bool) {
 		meters := map[string]struct{}{}
-		for _, relation := range lens.Relations {
+		for _, relation := range site.relations {
 			if !relation.InPlane || relation.CoreType != graph.CoreMeasures {
 				continue
 			}
@@ -174,7 +219,7 @@ func zonesOf(id string, lens graph.LensResult) func(string) (*time.Location, boo
 			return nil, false
 		}
 		var own []graph.LensFact
-		for _, fact := range lens.Facts {
+		for _, fact := range site.facts {
 			if _, ok := meters[string(fact.Subject)]; ok {
 				own = append(own, fact)
 			}

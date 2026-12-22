@@ -245,8 +245,9 @@ func TestTheRosterNamesTheFallbackOfARow(t *testing.T) {
 }
 
 // TestFactoryUsesTheProfileOfEveryDeviceKind publishes one resource of each
-// catalog kind with one mapped fact. None is complete with that fact alone, so
-// each is refused by its missing rows and none for want of a profile.
+// catalog kind with one mapped fact. An inverter and a grid connection have a null
+// or a declared value for every fact they lack; each other kind is refused by its
+// missing rows and none for want of a profile.
 func TestFactoryUsesTheProfileOfEveryDeviceKind(t *testing.T) {
 	source, err := catalog.Load()
 	if err != nil {
@@ -281,8 +282,13 @@ func TestFactoryUsesTheProfileOfEveryDeviceKind(t *testing.T) {
 	if stopped := constructed.Stop(ctx); !stopped.Confirmed {
 		t.Fatalf("stop = %+v", stopped)
 	}
-	if len(items) < 2 || len(report.Refused) != len(items) || len(report.Endpoints) != 0 {
-		t.Fatalf("%d resources, report %+v", len(items), report)
+	var served []string
+	for _, endpoint := range report.Endpoints {
+		served = append(served, endpoint.Kind)
+	}
+	slices.Sort(served)
+	if !slices.Equal(served, []string{"resource.grid_connection", "resource.inverter"}) || len(report.Refused) != len(items)-len(served) {
+		t.Fatalf("%d resources, served %v, refused %+v", len(items), served, report.Refused)
 	}
 	for _, refusal := range report.Refused {
 		if refusal.ResourceID == "synthetic.unmapped" {

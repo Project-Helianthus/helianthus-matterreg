@@ -1,15 +1,14 @@
 // Package batterystorage is the Battery Storage profile of Matter 1.6.1 for
-// the battery resource kind. The device type requires two Electrical Sensor
-// parts (instance 1 with ALTC, instance 2 with DIRC) and two Power Source
-// parts (instance 1 with WIRED, instance 2 with BAT), all scoped under the one
-// resource root. The target maps no transformed row for this kind, so every
-// dynamic mandatory element is missing with the reason named and nothing is
-// invented.
+// the battery pack resource kind. The device type requires two Power Source
+// parts (the wired one and the battery) and two Electrical Sensor parts (the
+// alternating current interface and the direct current terminals). The target
+// adds a Device Energy Management part. All are below the one resource root.
 package batterystorage
 
 import (
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/deviceenergymanagement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalenergymeasurement"
-	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalpowermeasurement"
+	epm "github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalpowermeasurement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/partrows"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powersource"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powertopology"
@@ -26,12 +25,13 @@ const (
 	ElectricalSensorRevision     uint32 = 1
 )
 
-// Part roles, one per required device-type instance.
+// Part roles, one per device-type instance.
 const (
 	RoleElectricalSensorAC = "electrical_sensor_1"
 	RoleElectricalSensorDC = "electrical_sensor_2"
 	RolePowerSourceWired   = "power_source_1"
 	RolePowerSourceBattery = "power_source_2"
+	RoleDeviceEnergyMgmt   = "device_energy_management"
 )
 
 var batteryAttributes = []string{
@@ -41,7 +41,7 @@ var batteryAttributes = []string{
 
 // Kinds returns the resource kinds this profile composes.
 func Kinds() []string {
-	return []string{"resource.battery"}
+	return []string{"resource.battery_pack"}
 }
 
 func tagList() partrows.Requirement {
@@ -86,61 +86,84 @@ func Requirements() []partrows.Requirement {
 		sensor("DIRC"),
 		source("WIRED"),
 		source("BAT", batteryAttributes...),
+		{Element: "device_type", ID: deviceenergymanagement.DeviceTypeID, Name: "Device Energy Management", Conformance: "O", Mounted: true, Note: "the target composes it"},
 		{Element: "device_type", ID: 0x0017, Name: "Solar Power", Conformance: "O"},
 		{Element: "device_type", ID: 0x0302, Name: "Temperature Sensor", Conformance: "O"},
 	}
 }
 
-func sensorPart(role, feature string) composition.PartSpec {
-	ep := partrows.Cluster{Table: electricalpowermeasurement.Table(), Features: []string{feature}, Attributes: []string{"Voltage", "ActiveCurrent"}}
-	ee := partrows.Cluster{
-		Table: electricalenergymeasurement.Table(), Features: []string{"EXPE"},
-		FeatureChoice: "EXPE is required; at least one of CUME and PERE is required and the device type fixes neither",
-	}
-	pt := partrows.Cluster{
-		Table:         powertopology.Table(),
-		FeatureChoice: "exactly one of NODE, TREE and SET is required and nothing fixes which",
-	}
-	rows := partrows.Descriptor(role, ElectricalSensorDeviceTypeID, ElectricalSensorRevision,
-		[]uint32{0x001D, ep.Table.ClusterID, ee.Table.ClusterID, pt.Table.ClusterID}, true, nil)
-	rows = append(rows, ep.Rows(role)...)
-	rows = append(rows, ee.Rows(role)...)
-	rows = append(rows, pt.Rows(role)...)
-	return composition.PartSpec{
-		Role: role, DeviceTypeID: ElectricalSensorDeviceTypeID, Revision: ElectricalSensorRevision, Count: 1,
-		Attributes: rows, Servers: partrows.Servers(ep.Table, ee.Table, pt.Table),
-	}
+func subject(dimension string, via ...composition.Hop) partrows.Subject {
+	return partrows.Subject{Pack: "helianthus.pack.storage", Version: "1.1.0", Dimension: dimension, Via: via}
 }
 
-func sourcePart(role string, c partrows.Cluster) composition.PartSpec {
-	rows := partrows.Descriptor(role, PowerSourceDeviceTypeID, PowerSourceRevision, []uint32{0x001D, c.Table.ClusterID}, true, nil)
-	rows = append(rows, c.Rows(role)...)
-	return composition.PartSpec{
-		Role: role, DeviceTypeID: PowerSourceDeviceTypeID, Revision: PowerSourceRevision, Count: 1,
-		Attributes: rows, Servers: partrows.Servers(c.Table),
-	}
+var (
+	pack        = subject("storage.dimension.pack")
+	acInterface = subject("storage.dimension.interface", composition.Hop{Relation: "storage.relation.pack_interface"})
+	// charging are the relations whose direction enters the pack.
+	charging = []string{"storage.relation.interface_supply", "relation.storage_coupling", "relation.electrical_supply"}
+	types    = []uint16{epm.ActivePower, epm.Voltage, epm.ActiveCurrent}
+)
+
+func alternating() []composition.AttributeRow {
+	rows := epm.Sensor{
+		Types: types,
+		Values: []composition.AttributeRow{
+			epm.Signed(epm.PowerOf(acInterface, "storage.interface.ac_power"), charging),
+			partrows.Declared(0x0004, nil), partrows.Declared(0x0005, nil),
+		},
+	}.Rows(RoleElectricalSensorAC)
+	rows = append(rows, electricalenergymeasurement.Rows(RoleElectricalSensorAC, []string{"EXPE"}, partrows.Accuracy{},
+		partrows.Declared(electricalenergymeasurement.Exported, nil))...)
+	return append(rows, powertopology.TreeRows(RoleElectricalSensorAC)...)
 }
 
-// Parts returns the four required parts in their declared geometry. The
-// battery Power Source mounts RECHG as well as BAT: the device type requires
-// BatTimeToFullCharge, BatChargingCurrent and ActiveBatChargeFaults, which the
-// data model conforms to RECHG, though it lists only BAT as a feature.
+func direct() []composition.AttributeRow {
+	accuracy := partrows.Accuracy{Subject: pack, Prefix: "storage"}
+	rows := epm.Sensor{
+		Direct: true, Types: types, Accuracy: accuracy,
+		Values: []composition.AttributeRow{
+			epm.Signed(epm.PowerOf(pack, "storage.pack.power"), charging),
+			epm.VoltageOf(pack, "storage.pack.voltage"),
+			epm.Signed(epm.CurrentOf(pack, "storage.pack.current"), charging),
+		},
+	}.Rows(RoleElectricalSensorDC)
+	totals := append(electricalenergymeasurement.Total(electricalenergymeasurement.Imported, pack, "storage.energy.charged"),
+		electricalenergymeasurement.Total(electricalenergymeasurement.Exported, pack, "storage.energy.discharged")...)
+	rows = append(rows, electricalenergymeasurement.Rows(RoleElectricalSensorDC, []string{"IMPE", "EXPE"}, accuracy, totals...)...)
+	return append(rows, powertopology.TreeRows(RoleElectricalSensorDC)...)
+}
+
+// Parts returns the parts in their declared geometry. A pack states the status,
+// order and description of one power source, which is its battery.
 func Parts() []composition.PartSpec {
+	source := func(role string, tag int, rows []composition.AttributeRow) composition.PartSpec {
+		return partrows.Part(role, PowerSourceDeviceTypeID, PowerSourceRevision, tag, rows, powersource.Table())
+	}
+	sensor := func(role string, tag int, rows []composition.AttributeRow) composition.PartSpec {
+		return partrows.Part(role, ElectricalSensorDeviceTypeID, ElectricalSensorRevision, tag, rows,
+			epm.Table(), electricalenergymeasurement.Table(), powertopology.Table())
+	}
 	return []composition.PartSpec{
-		sensorPart(RoleElectricalSensorAC, "ALTC"),
-		sensorPart(RoleElectricalSensorDC, "DIRC"),
-		sourcePart(RolePowerSourceWired, partrows.Cluster{Table: powersource.Table(), Features: []string{"WIRED"}}),
-		sourcePart(RolePowerSourceBattery, partrows.Cluster{
-			Table: powersource.Table(), Features: []string{"BAT", "RECHG"}, Attributes: batteryAttributes,
-		}),
+		source(RolePowerSourceWired, 1, powersource.WiredRows(RolePowerSourceWired, false, "Mains")),
+		source(RolePowerSourceBattery, 2, powersource.BatteryRows(RolePowerSourceBattery, pack)),
+		sensor(RoleElectricalSensorAC, 1, alternating()),
+		sensor(RoleElectricalSensorDC, 2, direct()),
+		partrows.Part(RoleDeviceEnergyMgmt, deviceenergymanagement.DeviceTypeID, deviceenergymanagement.DeviceTypeRevision, 0,
+			deviceenergymanagement.Rows(RoleDeviceEnergyMgmt, false), deviceenergymanagement.Table()),
 	}
 }
 
-// Rows returns the mandatory rows of the root endpoint: the Descriptor values
-// the profile fixes.
+// Rows returns the rows of the root endpoint: the Descriptor values the profile
+// fixes.
 func Rows() []composition.AttributeRow {
-	return partrows.Descriptor("", DeviceTypeID, DeviceTypeRevision, []uint32{0x001D}, false,
-		[]string{RoleElectricalSensorAC, RoleElectricalSensorDC, RolePowerSourceWired, RolePowerSourceBattery})
+	return append(partrows.Descriptor("", DeviceTypeID, DeviceTypeRevision, []uint32{0x001D}, false,
+		[]string{RolePowerSourceWired, RolePowerSourceBattery, RoleElectricalSensorAC, RoleElectricalSensorDC, RoleDeviceEnergyMgmt}),
+		partrows.Ordinal(""))
+}
+
+// Commands returns the commands that have a SemReg operation.
+func Commands() []composition.CommandRow {
+	return deviceenergymanagement.Commands(RoleDeviceEnergyMgmt)
 }
 
 // MissingRows returns the report names of the mandatory rows with no source.

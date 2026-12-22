@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -116,19 +118,51 @@ func (b *Bridge) applyCut(ctx context.Context, input driver.SemanticInput, cut d
 // which resources there are and how they are contained. The further lenses are
 // read from the same cut and add facts and relations, joined by the identity of
 // the resource.
+//
+// A further lens whose entry is a resource it does not name is read for each
+// resource with a profile that the lens has not reached yet. The planes of a
+// lens follow only their own relations, so its roots do not lead to every such
+// resource.
 func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef) ([]Resource, error) {
 	lens, err := readLens(ctx, input, ref, b.cfg.Lens)
 	if err != nil {
 		return nil, err
 	}
 	var joined graph.LensResult
-	for _, request := range b.cfg.Join {
+	reached := map[semreg.DefinitionID]map[semreg.ResourceID]bool{}
+	join := func(request graph.LensRequest) error {
 		further, err := readLens(ctx, input, ref, request)
 		if err != nil {
-			return nil, err
+			return err
 		}
+		if reached[request.Lens] == nil {
+			reached[request.Lens] = map[semreg.ResourceID]bool{}
+		}
+		for _, resource := range further.Resources {
+			reached[request.Lens][resource.Resource.ResourceID] = true
+		}
+		joined.Resources = append(joined.Resources, further.Resources...)
 		joined.Relations = append(joined.Relations, further.Relations...)
 		joined.Facts = append(joined.Facts, further.Facts...)
+		return nil
+	}
+	for _, request := range b.cfg.Join {
+		if request.Entry.Kind != graph.EntryResource || request.Entry.Resource != "" {
+			if err := join(request); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for _, resource := range lens.Resources {
+			id := resource.Resource.ResourceID
+			if _, ok := b.profiles[string(resource.Resource.Kind)]; !ok || reached[request.Lens][id] {
+				continue
+			}
+			request.Entry.Resource = id
+			if err := join(request); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return b.resourcesOf(lens, joined), nil
 }
@@ -136,11 +170,26 @@ func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, 
 // joinFacts adds the facts of the further lenses to those of the first one. Two
 // lenses that carry one plane both hold its facts, so a fact is kept once.
 func joinFacts(first, further []graph.LensFact) []graph.LensFact {
+	type subject struct {
+		asset    semreg.AssetID
+		resource semreg.ResourceID
+		fact     semreg.DefinitionID
+	}
+	known := map[subject][]semreg.FactKey{}
+	add := func(fact graph.LensFact) bool {
+		of := subject{fact.AssetID, fact.Subject, fact.Key.FactID}
+		if slices.ContainsFunc(known[of], func(key semreg.FactKey) bool { return reflect.DeepEqual(key, fact.Key) }) {
+			return false
+		}
+		known[of] = append(known[of], fact.Key)
+		return true
+	}
+	for _, fact := range first {
+		add(fact)
+	}
 	out := slices.Clip(first)
 	for _, fact := range further {
-		if !slices.ContainsFunc(out, func(known graph.LensFact) bool {
-			return known.Subject == fact.Subject && known.AssetID == fact.AssetID && reflect.DeepEqual(known.Key, fact.Key)
-		}) {
+		if add(fact) {
 			out = append(out, fact)
 		}
 	}
@@ -174,14 +223,29 @@ func readLens(ctx context.Context, input driver.SemanticInput, ref graph.CutRef,
 // relation keys it appears in and the encoded value of each served attribute
 // that has a usable current value.
 //
-// A resource whose kind has no profile, such as a phase, gets no endpoint. Each
-// of its facts that a row names goes to the nearest resource that contains it
-// and has a profile, through the published relations; its other facts stay with
-// it.
+// A resource whose kind has no profile, such as a connector, gets no endpoint.
+// Each of its facts that a row names goes to the nearest resource that contains
+// it and has a profile, through the published relations. A row or a part that
+// names a relation reads the resource at its end instead. The other facts stay
+// with the resource.
 func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
-	kinds := map[string]string{}
+	site := newSite(lens, joined)
+	expanded := map[string]expansion{}
+	taken := map[string]map[string]bool{}
 	for _, reached := range lens.Resources {
-		kinds[string(reached.Resource.ResourceID)] = string(reached.Resource.Kind)
+		id := string(reached.Resource.ResourceID)
+		profile, ok := b.profiles[site.kinds[id]]
+		if !ok {
+			continue
+		}
+		e := site.expand(id, profile)
+		expanded[id] = e
+		for subject, elements := range e.used {
+			if taken[subject] == nil {
+				taken[subject] = map[string]bool{}
+			}
+			maps.Copy(taken[subject], elements)
+		}
 	}
 	relationsBy := map[string][]string{}
 	for _, relation := range lens.Relations {
@@ -197,15 +261,14 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 	containers := containersOf(lens.Relations)
 	own, contained := map[string][]graph.LensFact{}, map[string][]graph.LensFact{}
 	members := map[string][]string{}
-	all := graph.LensResult{
-		Relations: slices.Concat(lens.Relations, joined.Relations),
-		Facts:     joinFacts(lens.Facts, joined.Facts),
-	}
-	for _, fact := range all.Facts {
+	for _, fact := range site.facts {
 		subject := string(fact.Subject)
-		if _, ok := b.profiles[kinds[subject]]; !ok {
-			whole, path := b.containerOf(subject, kinds, containers)
-			if whole != "" && names(b.profiles[kinds[whole]], fact.Key) {
+		if _, ok := b.profiles[site.kinds[subject]]; !ok {
+			if taken[subject][string(fact.Key.FactID)] {
+				continue
+			}
+			whole, path := b.containerOf(subject, site.kinds, containers)
+			if whole != "" && names(b.profiles[site.kinds[whole]], fact.Key) {
 				contained[whole] = append(contained[whole], fact)
 				members[whole] = addMissing(members[whole], subject)
 				relationsBy[whole] = addMissing(relationsBy[whole], path...)
@@ -217,9 +280,10 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 	out := make([]Resource, 0, len(lens.Resources))
 	for _, reached := range lens.Resources {
 		id := string(reached.Resource.ResourceID)
+		e, profiled := expanded[id]
 		resource := Resource{
-			ID: id, Kind: kinds[id], Depth: reached.Depth, Contained: members[id],
-			RelationKeys: relationsBy[id], Values: map[Selector]Value{}, Absent: map[Selector]struct{}{},
+			ID: id, Kind: site.kinds[id], Depth: reached.Depth, Contained: addMissing(members[id], slices.Sorted(maps.Keys(e.used))...),
+			RelationKeys: addMissing(relationsBy[id], e.relations...), Values: map[Selector]Value{}, Absent: map[Selector]struct{}{},
 		}
 		if reached.Resource.Anchor.Class == semreg.AnchorComponent {
 			resource.Class = ClassComponent
@@ -229,15 +293,212 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 				resource.Elements = addMissing(resource.Elements, string(fact.Key.FactID))
 			}
 		}
+		for _, elements := range e.used {
+			resource.Elements = addMissing(resource.Elements, slices.Collect(maps.Keys(elements))...)
+		}
 		sort.Strings(resource.Elements)
 		sort.Strings(resource.Contained)
-		if profile, ok := b.profiles[resource.Kind]; ok {
-			resource.facts = facts{own: own[id], contained: contained[id], zone: zonesOf(id, all)}
-			resource.facts.collect(&resource, profile)
+		if profiled {
+			resource.profile = &e.profile
+			resource.facts = facts{own: own[id], contained: contained[id], zone: zonesOf(id, site), via: e.via, parts: e.parts}
+			resource.facts.collect(&resource, e.profile)
 		}
 		out = append(out, resource)
 	}
 	return out
+}
+
+// link is one end of a relation instance as seen from the other: the resource
+// there and the key of the instance.
+type link struct{ id, key string }
+
+// site is what the lenses of one cut show together, indexed for the rows that
+// follow relations.
+type site struct {
+	kinds     map[string]string
+	facts     []graph.LensFact
+	relations []graph.LensRelation
+	bySubject map[string][]graph.LensFact
+	// links holds the instances of each definition by the resource they start
+	// from, forward from the first end and back from the second.
+	links map[composition.Hop]map[string][]link
+	// parts holds what each resource contains.
+	parts map[string][]link
+}
+
+func newSite(lens, joined graph.LensResult) *site {
+	s := &site{
+		kinds: map[string]string{}, facts: joinFacts(lens.Facts, joined.Facts), relations: slices.Concat(lens.Relations, joined.Relations),
+		bySubject: map[string][]graph.LensFact{}, links: map[composition.Hop]map[string][]link{}, parts: map[string][]link{},
+	}
+	for _, resources := range [][]graph.LensResource{lens.Resources, joined.Resources} {
+		for _, reached := range resources {
+			s.kinds[string(reached.Resource.ResourceID)] = string(reached.Resource.Kind)
+		}
+	}
+	for _, fact := range s.facts {
+		s.bySubject[string(fact.Subject)] = append(s.bySubject[string(fact.Subject)], fact)
+	}
+	for _, relation := range s.relations {
+		if !relation.InPlane {
+			continue
+		}
+		from, to, key := string(relation.From), string(relation.To), relationKeyOf(relation)
+		s.link(composition.Hop{Relation: string(relation.Definition.ID)}, from, link{to, key})
+		s.link(composition.Hop{Relation: string(relation.Definition.ID), Back: true}, to, link{from, key})
+		if relation.CoreType == graph.CoreContains {
+			if relation.Orientation == graph.OrientationInverse {
+				from, to = to, from
+			}
+			if next := (link{to, key}); !slices.Contains(s.parts[from], next) {
+				s.parts[from] = append(s.parts[from], next)
+			}
+		}
+	}
+	return s
+}
+
+func (s *site) link(along composition.Hop, from string, next link) {
+	if s.links[along] == nil {
+		s.links[along] = map[string][]link{}
+	}
+	if !slices.Contains(s.links[along][from], next) {
+		s.links[along][from] = append(s.links[along][from], next)
+	}
+}
+
+func (s *site) next(from string, hop composition.Hop) []link {
+	found := s.links[composition.Hop{Relation: hop.Relation, Back: hop.Back}][from]
+	if hop.Sole && len(found) == 1 && len(s.links[composition.Hop{Relation: hop.Relation, Back: !hop.Back}][found[0].id]) != 1 {
+		return nil
+	}
+	return found
+}
+
+// follow returns the resources at the end of the hops and the relation keys on
+// the way. Every hop but the last must lead to exactly one resource.
+func (s *site) follow(from string, hops []composition.Hop) (ends []link, path []string) {
+	for i, hop := range hops {
+		ends = s.next(from, hop)
+		if i == len(hops)-1 {
+			break
+		}
+		if len(ends) != 1 {
+			return nil, nil
+		}
+		from, path = ends[0].id, append(path, ends[0].key)
+	}
+	return ends, path
+}
+
+// containedOf returns the resources of a kind that a resource contains, through
+// any number of others, each with the relation keys that lead to it.
+func (s *site) containedOf(id, kind string) map[string][]string {
+	found, seen := map[string][]string{}, map[string]bool{id: true}
+	var walk func(id string, path []string)
+	walk = func(id string, path []string) {
+		for _, part := range s.parts[id] {
+			if seen[part.id] {
+				continue
+			}
+			seen[part.id] = true
+			keys := append(slices.Clip(path), part.key)
+			if s.kinds[part.id] == kind {
+				found[part.id] = keys
+			}
+			walk(part.id, keys)
+		}
+	}
+	walk(id, nil)
+	return found
+}
+
+// expansion is the profile of one resource with a part for each resource its
+// repeated parts stand for, and the facts of the related resources that feed it.
+type expansion struct {
+	profile    composition.Profile
+	via, parts map[string][]graph.LensFact
+	// used names the elements read from each related resource, and relations the
+	// keys of the relations that lead to them.
+	used      map[string]map[string]bool
+	relations []string
+}
+
+func hopsKey(hops []composition.Hop) string { return fmt.Sprint(hops) }
+
+func (s *site) expand(id string, profile composition.Profile) expansion {
+	e := expansion{profile: profile, via: map[string][]graph.LensFact{}, parts: map[string][]graph.LensFact{}, used: map[string]map[string]bool{}}
+	eachFact(profile, func(_ string, row composition.AttributeRow) {
+		if len(row.Via) == 0 {
+			return
+		}
+		ends, path := s.follow(id, row.Via)
+		if len(ends) != 1 {
+			return
+		}
+		e.via[hopsKey(row.Via)] = s.bySubject[ends[0].id]
+		e.use(ends[0].id, append(path, ends[0].key), matching(row, s.bySubject[ends[0].id]))
+	})
+	var repeat func([]composition.PartSpec) []composition.PartSpec
+	repeat = func(parts []composition.PartSpec) []composition.PartSpec {
+		var out []composition.PartSpec
+		for _, part := range parts {
+			if part.Each == nil {
+				part.Children = repeat(part.Children)
+				out = append(out, part)
+				continue
+			}
+			subjects := s.subjectsOf(id, *part.Each)
+			for _, subject := range slices.Sorted(maps.Keys(subjects)) {
+				var found []graph.LensFact
+				for _, row := range part.Attributes {
+					if len(row.Via) == 0 {
+						found = append(found, matching(row, s.bySubject[subject])...)
+					}
+				}
+				if len(found) == 0 {
+					continue
+				}
+				one := part
+				one.Role, one.Each, one.Optional = part.Role+":"+subject, nil, true
+				e.parts[one.Role] = s.bySubject[subject]
+				e.use(subject, subjects[subject], found)
+				out = append(out, one)
+			}
+		}
+		return out
+	}
+	e.profile.Parts = repeat(profile.Parts)
+	return e
+}
+
+// subjectsOf returns the resources a repeated part stands for and the relation
+// keys that lead to each.
+func (s *site) subjectsOf(id string, each composition.Each) map[string][]string {
+	subjects := s.containedOf(id, each.Kind)
+	if len(subjects) > 0 {
+		return subjects
+	}
+	ends, path := s.follow(id, each.Path)
+	for _, end := range ends {
+		if s.kinds[end.id] == each.Kind {
+			subjects[end.id] = append(slices.Clip(path), end.key)
+		}
+	}
+	return subjects
+}
+
+func (e *expansion) use(subject string, path []string, found []graph.LensFact) {
+	if len(found) == 0 {
+		return
+	}
+	if e.used[subject] == nil {
+		e.used[subject] = map[string]bool{}
+	}
+	for _, fact := range found {
+		e.used[subject][string(fact.Key.FactID)] = true
+	}
+	e.relations = addMissing(e.relations, path...)
 }
 
 func addMissing(list []string, items ...string) []string {
@@ -312,9 +573,14 @@ func eachFact(profile composition.Profile, fn func(role string, row composition.
 	walk(profile.Parts)
 }
 
+// names reports whether a row that is fed by the resource itself or by one it
+// contains names a fact.
 func names(profile composition.Profile, key semreg.FactKey) bool {
 	found := false
 	eachFact(profile, func(_ string, row composition.AttributeRow) {
+		if len(row.Via) > 0 {
+			return
+		}
 		fallback := row
 		fallback.Element = row.Fallback
 		found = found || (!row.Own && (rowKey(row, key) || rowKey(fallback, key)))
@@ -340,6 +606,7 @@ func (f facts) collect(resource *Resource, profile composition.Profile) {
 	byPart := map[string][]composition.AttributeRow{}
 	eachFact(profile, func(role string, row composition.AttributeRow) { byPart[role] = append(byPart[role], row) })
 	for role, rows := range byPart {
+		f := f.at(role)
 		for _, records := range []bool{false, true} {
 			for _, row := range rows {
 				// The row of a record reads the value its record is selected by.
@@ -371,7 +638,11 @@ func (f facts) collectRow(resource *Resource, role string, row composition.Attri
 	if !ok {
 		return
 	}
-	encoded, err := f.encodeCandidate(row, candidate)
+	candidate, err := signed(row, found[0], candidate)
+	var encoded any
+	if err == nil {
+		encoded, err = f.encodeCandidate(row, candidate)
+	}
 	if err != nil {
 		resource.refuse(role, row, err)
 		return

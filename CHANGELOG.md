@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- A controller sees each inverter as Solar Power, each battery pack as Battery
+  Storage, each charger as Energy EVSE and each grid connection as an Electrical
+  Sensor, with their power source, sensor and energy management parts and the
+  values SemReg holds. Each phase of a charger or a grid connection has a sensor
+  of its own. A PV system, a battery, a charging station and a meter have no
+  endpoint of their own, so no device appears twice. Charging can be enabled with
+  an end time and current limits, disabled and limited to a user maximum, and the
+  power of a battery or charger can be adjusted, through SemReg operations with
+  the value read back. A power whose source states no direction is null, and the
+  report names it; that is so for the AC power of an inverter, the power and
+  current of a battery pack, and the power of a charger and a grid connection. A
+  battery pack without a fault list gets no endpoint. The driver also reads
+  `lens.energy_flow` and `lens.equipment_composition`. The Matter target pin moves
+  to the current revision, whose three cooling items the 1.6.1 ledger withholds.
+
 - A controller sees each heating zone as a Thermostat, each hot water circuit as
   a Water Heater, each pump as a Pump and each heat generator as a Heat Pump, with
   the values SemReg holds. Two or more devices of one type carry a number tag. The

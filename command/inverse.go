@@ -7,11 +7,14 @@ import (
 	"math/big"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"thingfabric.dev/go-fabric/cluster/spec"
 	"thingfabric.dev/go-fabric/cluster/spec/deviceenergymanagement"
+	"thingfabric.dev/go-fabric/cluster/spec/energyevse"
 	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
 	"thingfabric.dev/go-fabric/cluster/spec/waterheatermanagement"
 	"thingfabric.dev/go-fabric/im"
@@ -45,6 +48,11 @@ const (
 	InversePower = "power_adjustment"
 	// InversePowerEnd is the observed power with duration 0.
 	InversePowerEnd = "power_adjustment_end"
+	// InverseEnableCharging is the row's symbol with the end and the currents of
+	// EnableCharging.
+	InverseEnableCharging = "enable_charging"
+	// InverseChargeCurrent is a charging current that is not negative.
+	InverseChargeCurrent = "charge_current"
 )
 
 // Attributes the checks of a command read.
@@ -65,7 +73,13 @@ const (
 	fieldBoostSetpoint            = "thermal.dhw.boost_temporary_setpoint"
 	fieldRequestedDuration        = "energy.esa.requested_duration"
 	fieldRequestCause             = "energy.esa.request_cause"
+	fieldChargingUntil            = "evse.limit.charging_enabled_until"
+	fieldMinimumCurrent           = "evse.limit.minimum_charge_current"
+	fieldMaximumCurrent           = "evse.limit.allocated_current"
 )
+
+// matterEpoch is the start of the epoch-s type in seconds of the Unix epoch.
+const matterEpoch int64 = 946684800
 
 // Refusals of a value before a request. ErrRefused carries no Interaction Model
 // status.
@@ -143,6 +157,8 @@ var rules = map[string]rule{
 	InverseBoost:                {observed: true, arguments: boost},
 	InversePower:                {observed: true, arguments: adjustPower},
 	InversePowerEnd:             {observed: true, arguments: endPower},
+	InverseEnableCharging:       {arguments: enableCharging},
+	InverseChargeCurrent:        {arguments: chargeCurrent},
 }
 
 // field is the argument of a Matter value: a decimal number without trailing
@@ -402,6 +418,47 @@ func adjustPower(a ask) ([]semreg.TypedField, error) {
 		seconds.field(fieldRequestedDuration, int64(request.Duration)),
 		symbolField(fieldRequestCause, cause),
 	}), nil
+}
+
+// current is the argument of a charging current, which the data model does not let
+// be negative.
+func current(argument string, milliamperes int64) (semreg.TypedField, error) {
+	if milliamperes < 0 {
+		return semreg.TypedField{}, constraint("current %d is negative", milliamperes)
+	}
+	return milliampere.field(argument, milliamperes), nil
+}
+
+func chargeCurrent(a ask) ([]semreg.TypedField, error) {
+	matter, err := integerOf(a.value)
+	if err != nil {
+		return nil, fmt.Errorf("command: %w", err)
+	}
+	limit, err := current(a.argument, matter)
+	return []semreg.TypedField{limit}, err
+}
+
+func enableCharging(a ask) ([]semreg.TypedField, error) {
+	request, ok := spec.RequestOf[energyevse.EnableChargingRequest](a.value)
+	if !ok {
+		return nil, fmt.Errorf("%w: %T", ErrRefused, a.value)
+	}
+	minimum, err := current(fieldMinimumCurrent, request.MinimumChargeCurrent)
+	if err != nil {
+		return nil, err
+	}
+	maximum, err := current(fieldMaximumCurrent, request.MaximumChargeCurrent)
+	if err != nil {
+		return nil, err
+	}
+	fields := []semreg.TypedField{symbolField(a.argument, a.row.Symbol), minimum, maximum}
+	if until := request.ChargingEnabledUntil; !until.Null {
+		at := time.Unix(int64(until.Value)+matterEpoch, 0).UnixNano()
+		fields = append(fields, semreg.TypedField{ID: fieldChargingUntil, Value: semreg.Value{Kind: semreg.ValueTime, Time: &semreg.TimePoint{
+			UnixNanoseconds: semreg.Int64(strconv.FormatInt(at, 10)), ClockID: "clock.utc", UncertaintyNS: "0",
+		}}})
+	}
+	return sorted(fields), nil
 }
 
 func (a ask) energy(attribute uint32) (int64, error) {

@@ -27,7 +27,7 @@ type device struct {
 func noCommands() []composition.CommandRow { return []composition.CommandRow{} }
 
 var devices = []device{
-	{batterystorage.Kinds, batterystorage.Rows, batterystorage.Parts, batterystorage.Folds, noCommands},
+	{batterystorage.Kinds, batterystorage.Rows, batterystorage.Parts, batterystorage.Folds, batterystorage.Commands},
 	{
 		electricalsensor.Kinds,
 		func() []composition.AttributeRow { return composition.FromPilotRows(electricalsensor.Rows()) },
@@ -35,7 +35,11 @@ var devices = []device{
 		func() []composition.Fold { return composition.FromPilotFolds(electricalsensor.Folds()) },
 		noCommands,
 	},
-	{evse.Kinds, evse.Rows, evse.Parts, evse.Folds, noCommands},
+	{
+		electricalsensor.ConnectionKinds, electricalsensor.ConnectionRows, electricalsensor.ConnectionParts,
+		electricalsensor.ConnectionFolds, noCommands,
+	},
+	{evse.Kinds, evse.Rows, evse.Parts, evse.Folds, evse.Commands},
 	{heatpump.Kinds, heatpump.Rows, heatpump.Parts, heatpump.Folds, heatpump.Commands},
 	{pump.Kinds, pump.Rows, pump.Parts, pump.Folds, pump.Commands},
 	{solarpower.Kinds, solarpower.Rows, solarpower.Parts, solarpower.Folds, noCommands},

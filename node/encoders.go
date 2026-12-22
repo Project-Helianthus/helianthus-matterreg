@@ -3,9 +3,12 @@ package node
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 
@@ -35,6 +38,12 @@ const (
 	encoderBoolean               = "boolean"
 	encoderLocalMidnight         = "local_midnight"
 	encoderObservationTime       = "observation_time"
+	encoderWattToNegated         = "watt_to_negated_milliwatt"
+	encoderHertzToMillihertz     = "hertz_to_millihertz"
+	encoderAmpereHour            = "ampere_hour_to_milliampere_hour"
+	encoderCount                 = "count"
+	encoderText                  = "text"
+	encoderEpochSecond           = "time_to_epoch_second"
 )
 
 // Named reasons for a fact value that is not encoded. A value is rounded only
@@ -50,6 +59,8 @@ var (
 	ErrEntries  = errors.New("node: the list has too few or too many entries")
 	ErrChoice   = errors.New("node: symbol is not one the resource lists")
 	ErrTime     = errors.New("node: the observation has no usable time or time zone")
+	ErrClock    = errors.New("node: the time is not on clock.utc or is outside the Matter epoch")
+	ErrSign     = errors.New("node: the source states no direction for the sign of the value")
 )
 
 type quantityEncoder struct {
@@ -78,6 +89,10 @@ var quantityEncoders = map[string]quantityEncoder{
 	encoderPerSecondToRPM:        scale("unit.reciprocal_second", 60, 1),
 	encoderRatioToCapacity:       scale("unit.ratio", 20000, 1),
 	encoderSecond:                scale("unit.second", 1, 1),
+	encoderWattToNegated:         scale("unit.watt", -1000, 1),
+	encoderHertzToMillihertz:     scale("unit.hertz", 1000, 1),
+	encoderAmpereHour:            scale("unit.ampere_hour", 1000, 1),
+	encoderCount:                 scale("unit.one", 1, 1),
 }
 
 // encode converts the value of a SemReg fact to the integer, boolean or list the
@@ -105,8 +120,44 @@ func encode(row composition.AttributeRow, value semreg.Value) (any, error) {
 			return nil, fmt.Errorf("%w: want a boolean", ErrKind)
 		}
 		return *value.Boolean, nil
+	case encoderText:
+		return encodeText(row, value)
+	case encoderEpochSecond:
+		return encodeEpoch(value)
 	}
 	return nil, fmt.Errorf("%w: %q", ErrEncoder, row.Encoder)
+}
+
+// encodeText returns a text whose number of bytes is inside the bounds of the row.
+func encodeText(row composition.AttributeRow, value semreg.Value) (any, error) {
+	if value.Kind != semreg.ValueText || value.Text == nil {
+		return nil, fmt.Errorf("%w: want a text", ErrKind)
+	}
+	if size := int64(len(*value.Text)); row.Round != nil && (size < row.Round.Minimum || size > row.Round.Maximum) {
+		return nil, fmt.Errorf("%w: %d to %d bytes", ErrBounds, row.Round.Minimum, row.Round.Maximum)
+	}
+	return *value.Text, nil
+}
+
+// encodeEpoch returns a time in seconds of the Matter epoch, the nearest one.
+func encodeEpoch(value semreg.Value) (any, error) {
+	if value.Kind != semreg.ValueTime || value.Time == nil {
+		return nil, fmt.Errorf("%w: want a time", ErrKind)
+	}
+	nanoseconds, err := strconv.ParseInt(string(value.Time.UnixNanoseconds), 10, 64)
+	if value.Time.ClockID != clockUTC || err != nil {
+		return nil, ErrClock
+	}
+	return epochSeconds(roundToEven(big.NewRat(nanoseconds, int64(time.Second))).Int64())
+}
+
+// epochSeconds takes seconds of the Unix epoch to those of the Matter epoch.
+func epochSeconds(unix int64) (any, error) {
+	seconds := unix - matterEpoch.Unix()
+	if seconds < 0 || seconds > math.MaxUint32 {
+		return nil, ErrClock
+	}
+	return seconds, nil
 }
 
 // symbolName is the full name of a symbol. Its token is the last part of that

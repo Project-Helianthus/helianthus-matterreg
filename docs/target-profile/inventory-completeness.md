@@ -279,21 +279,24 @@ Commissioning and Ecosystem Information are not mounted.
 **Named losses.** The target lists every service kind as `unsupported`
 (`matter.service_not_requested_item.v1`) with an identity loss: the subject has
 no allocated endpoint in this target and no endpoint correspondence is
-inferred. Of those, eleven service kinds are composed by a profile
-(`pv.service.inverter`, `pv.service.system`, `storage.service.battery`,
-`evse.service.evse`, `infrastructure.service.meter`,
+inferred. Of those, nine service kinds have a resource kind with a profile
+(`pv.service.inverter`, `storage.service.pack`, `evse.service.evse`,
 `infrastructure.service.grid_connection`, `infrastructure.service.circuit`,
 `thermal.service.zone`, `thermal.service.dhw`, `thermal.service.heat_generator`,
-`thermal.service.pump`) and five are folded into a parent endpoint
-(`evse.service.connector`, `evse.service.phase`, `pv.service.input`,
-`pv.service.phase`, `infrastructure.service.phase`). The other 36 are named
-identity losses in `NoCounterpart()`: `energy.service.subject`,
+`thermal.service.pump`). Two are kinds that contain one of these and have no
+endpoint, so that no device appears twice (`pv.service.system`,
+`storage.service.battery`). Two have a sensor among the parts of their device
+(`evse.service.phase`, `infrastructure.service.phase`), and four fold into the
+endpoint of theirs (`evse.service.connector`, `pv.service.input`,
+`pv.service.phase`, `infrastructure.service.meter`). `NoCounterpart()` still
+lists `storage.service.pack`, although a pack now composes. The other 35 are the
+named identity losses it lists: `energy.service.subject`,
 `energy.service.tariff`, `equipment.service.resource`, `equipment.service.unit`,
 `evse.service.meter`, `evse.service.session`, `evse.service.vehicle`,
 `infrastructure.service.feeder`, `infrastructure.service.line_pair`,
 `infrastructure.service.load`, `infrastructure.service.site`,
 `pv.service.array`, `pv.service.string`, `storage.service.cell`,
-`storage.service.interface`, `storage.service.module`, `storage.service.pack`,
+`storage.service.interface`, `storage.service.module`,
 `storage.service.string`, `storage.service.system`, and the thermal services
 `air_filter`, `circuit`, `compressor`, `detector`, `fan`, `function`,
 `refrigerant_circuit`, `room`, `sensor`, `solar_circuit`, `solar_collector`,
@@ -302,14 +305,16 @@ identity losses in `NoCounterpart()`: `energy.service.subject`,
 kind; it does not state that Matter has no device type for it, which stays
 Unknown. The values stay in SemReg, MCP and GraphQL.
 
-**Unknown / open.** The accepted composition file still holds the pilot entry
-only, and no profile package is loaded by it yet. No device type other than the
-pilot composes a positive endpoint, because the target maps one attribute
-(`evse.ac.current`) and no operation; the node cannot convert list, struct,
-enumeration or string values, which the Electrical Sensor and Power Source
-mandatory attributes need. The managed full-profile test shows the shipped
-Solar Power profile withheld with its missing rows named; its positive stays
-pending. No hardware run is recorded.
+**What composes.** The driver takes its profiles from `targets/catalog`, one for
+each resource kind. Zones, hot water circuits, pumps and heat generators compose
+as described in [thermostats](thermostats.md), [heating](heating.md) and
+[pumps](pumps.md). Inverters, battery packs, chargers and grid connections compose
+as described in [photovoltaic](photovoltaic.md), [storage](storage.md),
+[evse](evse.md) and [metering](metering.md). A resource without a value the target
+requires gets no endpoint, and the report names the row. An electrical circuit is
+always in that state, because the target maps no value for it. The accepted
+composition file still holds the pilot entry only. The evidence is synthetic; no
+hardware run is recorded.
 
 ## Runtime and lifecycle remain unchanged
 

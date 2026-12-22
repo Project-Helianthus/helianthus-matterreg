@@ -19,8 +19,12 @@ import (
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/node/nodetest"
 	"github.com/Project-Helianthus/helianthus-matterreg/publication"
-	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/evse"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters"
+	eemtable "github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalenergymeasurement"
+	epmtable "github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalpowermeasurement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/partrows"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powersource"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powertopology"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/solarpower"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
@@ -39,6 +43,31 @@ const (
 // its profile package without any change.
 func shippedInverter() composition.Profile {
 	return composition.Profile{Kind: inverterKind, Attributes: solarpower.Rows(), Parts: solarpower.Parts()}
+}
+
+// unsourcedInverter has the geometry of the shipped inverter and no source for
+// any mandatory value, as a profile has whose target maps nothing.
+func unsourcedInverter() composition.Profile {
+	attributes := []string{"Voltage", "ActiveCurrent"}
+	part := func(role string, deviceType uint32, tagged bool, mounted ...partrows.Cluster) composition.PartSpec {
+		servers := []uint32{0x001D}
+		var tables []clusters.Table
+		for _, cluster := range mounted {
+			servers, tables = append(servers, cluster.Table.ClusterID), append(tables, cluster.Table)
+		}
+		rows := partrows.Descriptor(role, deviceType, 1, servers, tagged, nil)
+		for _, cluster := range mounted {
+			rows = append(rows, cluster.Rows(role)...)
+		}
+		return composition.PartSpec{Role: role, DeviceTypeID: deviceType, Revision: 1, Count: 1, Attributes: rows, Servers: partrows.Servers(tables...)}
+	}
+	const open = "the target maps no feature"
+	return composition.Profile{Kind: inverterKind, Attributes: solarpower.Rows(), Parts: []composition.PartSpec{
+		part(solarpower.RolePowerSource, 0x0011, true, partrows.Cluster{Table: powersource.Table(), Features: []string{"WIRED"}}),
+		part(solarpower.RoleElectricalSensor, 0x0510, false,
+			partrows.Cluster{Table: epmtable.Table(), FeatureChoice: open, Attributes: attributes},
+			partrows.Cluster{Table: eemtable.Table(), FeatureChoice: open}, partrows.Cluster{Table: powertopology.Table(), FeatureChoice: open}),
+	}}
 }
 
 type managed struct {
@@ -82,7 +111,7 @@ func (m *managed) apply(ctx context.Context, id, kind string) node.Report {
 	return report
 }
 
-// expectedMissing is read from the shipped rows: every mandatory row with no
+// expectedMissing is read from the rows: every mandatory row with no
 // source that the node reports by name (global attributes and the Descriptor rows
 // other than the tag list are supplied by the SDK).
 func expectedMissing(p composition.Profile) []string {
@@ -135,7 +164,7 @@ func geometryProblems(requirements []partrows.Requirement, parts []composition.P
 	return problems
 }
 
-// synthetic returns a copy of the shipped profile in which the rows the target
+// synthetic returns a copy of the profile in which the rows the target
 // leaves without a source are given test-only declared values of a type the
 // node converts, so that what the SDK still refuses is visible. The values are
 // fixtures; they are not shipped and not a source.
@@ -173,17 +202,17 @@ func synthetic(p composition.Profile) composition.Profile {
 }
 
 // TestManagedFullProfileComposition runs the ordinary untagged node on the
-// loopback interface with the Solar Power profile as shipped. The target maps
-// no row for the inverter, so the positive composition of its two parts stays
-// pending; what the node and the SDK do today is proven here.
+// loopback interface with the geometry of the Solar Power profile. What the node
+// and the SDK do with a row that has no source or sits at another part is proven
+// here; the values of the shipped profile are proven in the electrical test.
 func TestManagedFullProfileComposition(t *testing.T) {
-	t.Run("the shipped inverter has no endpoint and no part over CASE, before and after a restart", func(t *testing.T) {
-		m := newManaged(t, shippedInverter())
+	t.Run("an inverter without sources has no endpoint and no part over CASE, before and after a restart", func(t *testing.T) {
+		m := newManaged(t, unsourcedInverter())
 		ctx := nodetest.Bounded(t)
 		m.start(ctx)
-		want := expectedMissing(shippedInverter())
+		want := expectedMissing(unsourcedInverter())
 		if len(want) == 0 {
-			t.Fatal("the shipped inverter has no missing mandatory row")
+			t.Fatal("the inverter without sources has no missing mandatory row")
 		}
 		check := func(report node.Report) {
 			t.Helper()
@@ -228,7 +257,7 @@ func TestManagedFullProfileComposition(t *testing.T) {
 		for _, part := range p.Parts {
 			roles[part.Role] = part.DeviceTypeID
 		}
-		if len(roles) != 2 || roles[solarpower.RolePowerSource] != 0x0011 || roles[solarpower.RoleElectricalSensor] != 0x0510 {
+		if len(roles) != 3 || roles[solarpower.RolePowerSource] != 0x0011 || roles[solarpower.RoleElectricalSensor] != 0x0510 || roles[solarpower.RoleDirectCurrent] != 0x0510 {
 			t.Fatalf("roles %v", roles)
 		}
 	})
@@ -245,9 +274,9 @@ func TestManagedFullProfileComposition(t *testing.T) {
 	})
 
 	t.Run("a part row at the wrong location is refused by the SDK on the real node", func(t *testing.T) {
-		good := synthetic(shippedInverter())
+		good := synthetic(unsourcedInverter())
 		good.Kind = "resource.synthetic.located"
-		moved := synthetic(shippedInverter())
+		moved := synthetic(unsourcedInverter())
 		moved.Kind = "resource.synthetic.moved"
 		moved.Parts = slices.Clone(moved.Parts)
 		moved.Parts[0].Attributes = append(slices.Clone(moved.Parts[0].Attributes), moved.Parts[1].Attributes...)
@@ -276,35 +305,6 @@ func TestManagedFullProfileComposition(t *testing.T) {
 			t.Fatalf("with the rows in place the SDK still lacks only Accuracy; got %q", reason)
 		}
 	})
-
-	t.Run("no writable row exists in the shipped composition", func(t *testing.T) {
-		p := shippedInverter()
-		if len(p.Commands) != 0 {
-			t.Fatalf("commands %v", p.Commands)
-		}
-		fed := 0
-		for _, set := range [][]composition.AttributeRow{evse.Rows(), solarpower.Rows()} {
-			for _, r := range set {
-				if r.Origin == composition.OriginSemreg {
-					fed++
-				}
-			}
-		}
-		for _, part := range append(evse.Parts(), solarpower.Parts()...) {
-			for _, r := range part.Attributes {
-				if r.Origin == composition.OriginSemreg {
-					fed++
-					if r.Name != "ActiveCurrent" || r.Element != "evse.ac.current" {
-						t.Fatalf("unexpected mapped row %s", r.ReportName())
-					}
-				}
-			}
-		}
-		if fed != 1 {
-			t.Fatalf("%d mapped rows; the target maps one attribute and no operation", fed)
-		}
-		t.Log("pending: the CASE write or invoke that reaches a SemReg owner needs a mapped operation; the target maps none")
-	})
 }
 
 const (
@@ -322,7 +322,7 @@ func accuracyValue(measurement string) map[string]any {
 	}
 }
 
-// sourced completes the shipped inverter with test-only sources: the device
+// sourced completes the inverter without sources with test-only sources: the device
 // types, servers and revisions stay the shipped ones; the power mode, the power,
 // the accuracy list and the exported energy are fed by synthetic facts and every
 // other mandatory attribute is declared.
@@ -346,7 +346,7 @@ func sourced() composition.Profile {
 		r.Origin, r.Element, r.Encoder = composition.OriginSemreg, element, encoder
 		return r
 	}
-	p := shippedInverter()
+	p := unsourcedInverter()
 	for i, part := range p.Parts {
 		var rows []composition.AttributeRow
 		for _, r := range part.Attributes {

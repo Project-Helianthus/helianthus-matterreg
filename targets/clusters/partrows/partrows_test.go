@@ -160,3 +160,125 @@ func TestCodesAndTags(t *testing.T) {
 		t.Fatalf("server list %#v", r)
 	}
 }
+
+// Mutations caught: a member of the subject left out of a row, a row of another
+// resource read from the resource of the profile, bounds or codes dropped, a
+// fallback that changes the row it is given.
+func TestASubjectFeedsItsRows(t *testing.T) {
+	own := Subject{Pack: "a.pack", Version: "1.0.0", Dimension: "a.dimension"}
+	far := own
+	far.Via = []composition.Hop{{Relation: "a.meter"}}
+	want := composition.AttributeRow{
+		AttributeID: 4, Origin: composition.OriginSemreg, PackID: "a.pack", PackVersion: "1.0.0", Element: "a.power",
+		Dimension: "a.dimension", Encoder: "watt_to_milliwatt", Own: true,
+	}
+	if got := own.Fact(4, "a.power", "watt_to_milliwatt"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fact %#v", got)
+	}
+	want.Own, want.Via = false, far.Via
+	if got := far.Fact(4, "a.power", "watt_to_milliwatt"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fact of another resource %#v", got)
+	}
+	want.Round = &composition.Range{Minimum: -5, Maximum: 9}
+	rounded := far.Rounded(4, "a.power", "watt_to_milliwatt", -5, 9)
+	if !reflect.DeepEqual(rounded, want) {
+		t.Fatalf("rounded %#v", rounded)
+	}
+	coded := own.Coded(1, "a.state", map[string]uint64{"on": 2})
+	if coded.Encoder != "symbol_to_enum" || coded.Element != "a.state" || !coded.Own || !reflect.DeepEqual(coded.Symbols, map[string]uint64{"a.state.on": 2}) {
+		t.Fatalf("coded %#v", coded)
+	}
+	null, declared := OrNull(rounded), OrDeclared(rounded, 7)
+	if null.Absent != composition.AbsentNull || null.Declared != nil || declared.Declared != 7 || declared.Absent != "" || !reflect.DeepEqual(rounded, want) {
+		t.Fatalf("fallbacks %#v %#v", null, declared)
+	}
+}
+
+// Mutations caught: a figure of one measurement type fed to another, the pack
+// prefix or the qualifier left out, a figure without an element fed, a member
+// without the declared value that stands in for it.
+func TestTheMembersOfAnAccuracy(t *testing.T) {
+	of := Accuracy{Subject: Subject{Pack: "a.pack", Version: "1.0.0", Dimension: "a.dimension"}, Prefix: "a"}
+	type source struct {
+		element, encoder string
+		declared         any
+	}
+	read := func(a Accuracy, symbol string) map[string]source {
+		out := map[string]source{}
+		for _, row := range a.Members(2, "[1].", 5, symbol, -Limit) {
+			out[row.Field] = source{row.Element, row.Encoder, row.Declared}
+			if row.AttributeID != 2 {
+				t.Errorf("%s sits at attribute %d", row.Field, row.AttributeID)
+			}
+			qualified := reflect.DeepEqual(row.Qualifiers, []composition.Qualifier{{Dimension: "a.dimension.measurement_type", Value: symbol}})
+			if qualified != (row.Origin == composition.OriginSemreg) {
+				t.Errorf("%s of %s: qualifiers %+v", row.Field, symbol, row.Qualifiers)
+			}
+		}
+		return out
+	}
+	figures := func(suffix, encoder string) map[string]source {
+		element := func(name string) string {
+			if suffix == "" {
+				return ""
+			}
+			return "a.accuracy." + name + suffix
+		}
+		return map[string]source{
+			"[1].MeasurementType":              {"", "", 5},
+			"[1].Measured":                     {"a.accuracy.measured", "boolean", false},
+			"[1].MinMeasuredValue":             {element("measured_minimum"), encoder, -Limit},
+			"[1].MaxMeasuredValue":             {element("measured_maximum"), encoder, Limit},
+			"[1].AccuracyRanges[0].RangeMin":   {element("range_minimum"), encoder, -Limit},
+			"[1].AccuracyRanges[0].RangeMax":   {element("range_maximum"), encoder, Limit},
+			"[1].AccuracyRanges[0].PercentMax": {"a.accuracy.ratio_maximum", "ratio_to_percent100ths", 10000},
+		}
+	}
+	for symbol, want := range map[string]map[string]source{
+		"active_power":   figures("_active_power", "watt_to_milliwatt"),
+		"active_current": figures("_active_current", "ampere_to_milliampere"),
+		"voltage":        figures("", ""),
+	} {
+		if got := read(of, symbol); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v\nwant %v", symbol, got, want)
+		}
+	}
+	for field, got := range read(Accuracy{}, "active_power") {
+		if got.element != "" || got.declared == nil {
+			t.Errorf("%s has a source %+v where no fact is named", field, got)
+		}
+	}
+	want := map[string]any{
+		"MeasurementType": 5, "Measured": false, "MinMeasuredValue": int64(0), "MaxMeasuredValue": Limit,
+		"AccuracyRanges": []any{map[string]any{"RangeMin": int64(0), "RangeMax": Limit, "PercentMax": 10000}},
+	}
+	if got := Widest(5, 0); !reflect.DeepEqual(got, want) {
+		t.Errorf("widest %v", got)
+	}
+}
+
+// Mutations caught: a server missing from the ServerList or from the part, a tag
+// list on a part without a tag, the tag of another namespace.
+func TestAPartCarriesItsDescriptor(t *testing.T) {
+	for tag, features := range map[int]int{0: 0, 2: 1} {
+		part := Part("p", 0x0510, 1, tag, []composition.AttributeRow{Declared(9, 1)}, table())
+		if part.Role != "p" || part.DeviceTypeID != 0x0510 || part.Revision != 1 || part.Count != 1 || part.Optional || part.Each != nil ||
+			!reflect.DeepEqual(part.Servers, Servers(table())) {
+			t.Fatalf("part %#v", part)
+		}
+		rows := byName(part.Attributes)
+		if got := rows["Descriptor.ServerList"].Declared; !reflect.DeepEqual(got, []any{"0x001D", "0x1234"}) {
+			t.Errorf("server list %v", got)
+		}
+		if rows["Descriptor.FeatureMap"].Declared != features {
+			t.Errorf("tag %d: feature map %v", tag, rows["Descriptor.FeatureMap"].Declared)
+		}
+		list, ok := rows["Descriptor.TagList"]
+		if ok != (tag != 0) || ok && !reflect.DeepEqual(list.Declared, []any{map[string]any{"MfgCode": nil, "NamespaceId": 7, "Tag": tag}}) {
+			t.Errorf("tag %d: tag list %#v", tag, list)
+		}
+		if last := part.Attributes[len(part.Attributes)-1]; last.AttributeID != 9 || last.Declared != 1 {
+			t.Errorf("own row %#v", last)
+		}
+	}
+}

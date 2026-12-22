@@ -1,6 +1,5 @@
 // Package energyevse is the Energy EVSE cluster table of Matter 1.6.1: identity, feature map,
-// attributes and commands with their conformance. The target maps no attribute of this cluster, so the table carries
-// no transformed row, no encoder and no operation.
+// attributes and commands with their conformance, and the rows the target maps for a charger.
 package energyevse
 
 import "github.com/Project-Helianthus/helianthus-matterreg/targets/clusters"

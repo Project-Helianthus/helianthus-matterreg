@@ -149,56 +149,59 @@ applicability contract. No new native profile or qualification is supplied.
 
 ## Battery Storage profile
 
-The kind `resource.battery` composes the Battery Storage device type (`0x0018`,
-revision 2). The profile is `targets/clusters/batterystorage/`; the cluster
-tables are under `targets/clusters/`. The device type requires four nested
-parts under the one resource root, each instance in the multiplicity the data
-model gives (min 2 for each device type). They need no separately admitted
-SemReg resource.
+`resource.battery_pack` composes as Battery Storage `0x0018` (revision 2). The
+profile is `targets/clusters/batterystorage/`. A battery and a storage system
+have no endpoint of their own, so a pack appears once. The root has no cluster
+besides Descriptor. The parts belong to the one resource.
 
-| Part role | Device type | Mounted clusters and required features |
+| Part role | Device type | Mounted clusters and features |
 | --- | --- | --- |
-| `electrical_sensor_1` | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC, `Voltage`, `ActiveCurrent`; Electrical Energy Measurement with EXPE; Power Topology; Descriptor with TAGLIST |
-| `electrical_sensor_2` | Electrical Sensor `0x0510` | Electrical Power Measurement with DIRC, `Voltage`, `ActiveCurrent`; Electrical Energy Measurement with EXPE; Power Topology; Descriptor with TAGLIST |
-| `power_source_1` | Power Source `0x0011` | Power Source with WIRED; Descriptor with TAGLIST |
-| `power_source_2` | Power Source `0x0011` | Power Source with BAT and the eight attributes the device type requires (`BatVoltage`, `BatPercentRemaining`, `BatTimeRemaining`, `ActiveBatFaults`, `BatCapacity`, `BatTimeToFullCharge`, `BatChargingCurrent`, `ActiveBatChargeFaults`); Descriptor with TAGLIST |
+| `power_source_1` | Power Source `0x0011` | Power Source with WIRED |
+| `power_source_2` | Power Source `0x0011` | Power Source with BAT and RECHG |
+| `electrical_sensor_1` | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Electrical Energy Measurement with EXPE and CUME; Power Topology with TREE |
+| `electrical_sensor_2` | Electrical Sensor `0x0510` | Electrical Power Measurement with DIRC; Electrical Energy Measurement with IMPE, EXPE and CUME; Power Topology with TREE |
+| `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PA |
 
-Solar Power and Temperature Sensor are optional and not mounted.
+The sensors and the power sources carry the Common Number tags 1 and 2. Identify,
+Solar Power and Temperature Sensor are not mounted.
 
-**Hypothesis.** The device type lists BAT as the only required feature of the
-battery Power Source but requires attributes the data model conforms to RECHG
-(`BatTimeToFullCharge`, `BatChargingCurrent`, `ActiveBatChargeFaults`). The
-profile mounts RECHG and therefore also lists `BatChargeState` and
-`BatFunctionalWhileCharging` as mandatory. Power Source `FeatureMap` of that
-part is declared as BAT plus RECHG.
+| Attribute | Element | Without a fact |
+| --- | --- | --- |
+| `BatPercentRemaining` | `storage.state.soc` | null |
+| `BatVoltage`, `BatTimeRemaining`, `BatTimeToFullCharge`, `BatChargingCurrent` | `equipment.power.battery_voltage`, `.battery_time_remaining`, `.battery_time_to_full`, `.battery_charging_current` | null |
+| `BatCapacity` | `equipment.power.battery_capacity` | no endpoint |
+| `BatChargeLevel`, `BatReplacementNeeded` | `storage.status.charge_level`, `storage.status.replacement_needed` | no endpoint |
+| `ActiveBatFaults`, `ActiveBatChargeFaults` | `storage.status.faults`, `storage.status.charge_faults` | no endpoint |
+| `BatReplaceability`, `BatChargeState`, `BatFunctionalWhileCharging` | `equipment.power.battery_replaceability`, `.battery_charge_state`, `.battery_functional_while_charging` | `Unspecified`, `Unknown`, true |
+| `ActivePower` of `electrical_sensor_1` | `storage.interface.ac_power` of the one interface of the pack | null |
+| `ActivePower`, `Voltage`, `ActiveCurrent` of `electrical_sensor_2` | `storage.pack.power`, `storage.pack.voltage`, `storage.pack.current` | null |
+| `CumulativeEnergyImported`, `CumulativeEnergyExported` of `electrical_sensor_2` | `storage.energy.charged`, `storage.energy.discharged` | null |
+| `Accuracy` of `electrical_sensor_2` | `storage.accuracy.*` of the pack, by measurement type | the widest range the data model admits |
+| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no endpoint |
+| `PowerAdjustmentCapability` | `energy.esa.adjustment_*`, one entry per adjustment range | null |
 
-**Mandatory elements.** The 1.6.1 target maps no `storage.*` element, so every
-dynamic mandatory element is `missing` with reason `matter.unmapped.v1`:
-Power Source `Status`, `Order`, `Description`, `EndpointList` (both Power Source
-parts), `WiredCurrentType` (wired part), `BatChargeLevel`,
-`BatReplacementNeeded`, `BatReplaceability`, the eight required attributes,
-`BatChargeState` and `BatFunctionalWhileCharging` (battery part); Electrical
-Power Measurement `PowerMode`, `NumberOfMeasurementTypes`, `Accuracy` and each of
-its fields, `Voltage`, `ActiveCurrent`, `ActivePower`; Electrical Energy
-Measurement `FeatureMap` (one of CUME and PERE is required and nothing fixes
-which) and `Accuracy` with its fields; Power Topology `FeatureMap` (one of NODE,
-TREE and SET); Descriptor `TagList` of every part. Declared, fixed by the data
-model or the profile: Descriptor values, every `ClusterRevision`, Electrical
-Power Measurement `FeatureMap` (ALTC for the first sensor, DIRC for the second)
-and Power Source `FeatureMap`.
+The target declares `Voltage`, `ActiveCurrent` and `CumulativeEnergyExported` of
+the alternating current sensor as null. `PowerAdjustRequest` and
+`CancelPowerAdjustRequest` use `energy.operation.adjust_power`.
 
-A battery with a missing mandatory row gets no endpoint and the projection
-report names the row. Declared values do not admit a resource that has no
-admitted live element.
+**Sign.** Charging is positive in Matter. `storage.interface.ac_power` states its
+direction and keeps its sign. `storage.pack.power` and `storage.pack.current`
+state none today, so both attributes are null and the report of the bridge names
+them.
 
-**Folds and loss.** The target names no fold for this kind. Pack, cell, module,
-string and interface resources of the storage pack have no Battery Storage
-counterpart in the target and are not composed by this profile; their values stay
+**A healthy battery.** A set of symbols in SemReg has at least one symbol, and
+`storage.status.faults` and `storage.status.charge_faults` have none for the
+absence of a fault. A source therefore cannot state that a battery has no fault,
+and a pack without either fact gets no endpoint.
+
+**Hypothesis.** The device type names BAT as the only required feature of the
+battery Power Source, but it requires attributes that the data model conforms to
+RECHG (`BatTimeToFullCharge`, `BatChargingCurrent`, `ActiveBatChargeFaults`). The
+profile sets RECHG.
+
+**Loss.** Cells, modules and strings of a pack have no endpoint. Their values stay
 in SemReg, MCP and GraphQL.
 
-**Unknown in the target.** Every `storage.*` element, capability and operation
-row is `unknown` (`matter.unmapped.v1`). No table of this profile carries an
-encoder, inverse encoder, writable row or SemReg operation.
-
-**Level.** Source-side declarations from the pinned data model and the target;
-no hardware run is recorded.
+The conversions and declared values are those of the
+[Matter target](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/targets/matter-1.6.1-v1.md).
+The evidence is synthetic; no hardware run is recorded.

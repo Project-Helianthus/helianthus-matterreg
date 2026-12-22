@@ -90,6 +90,37 @@ func TestFieldRowsBuildTheAccuracyList(t *testing.T) {
 	}
 }
 
+// A declared value stands in for a member without a usable value. Mutations
+// caught: the declared value used beside a stated one, a member with a declared
+// value reported as missing.
+func TestAMemberFallsBackToItsDeclaredValue(t *testing.T) {
+	rows := accuracyRows()
+	rows[2].Declared = false
+	p := placed(t, rows, "synthetic.maximum")
+	if len(p.Missing) != 0 || len(p.Dynamic) != 1 {
+		t.Fatalf("missing %v dynamic %d", p.Missing, len(p.Dynamic))
+	}
+	at := func(field string) Selector { return Selector{ClusterID: 0x0090, AttributeID: 0x0002, Field: field} }
+	measured := at("[0].Measured")
+	values := map[Selector]Value{at("[0].MaxMeasuredValue"): {Value: int64(5)}, at("[0].AccuracyRanges[0].RangeMax"): {Value: int64(5)}}
+	for name, tc := range map[string]struct {
+		value *Value
+		want  bool
+	}{"no fact": {nil, false}, "no usable value": {&Value{Null: true}, false}, "stated": {&Value{Value: true}, true}} {
+		delete(values, measured)
+		if tc.value != nil {
+			values[measured] = *tc.value
+		}
+		got, ok, err := resolve(p.Dynamic[0], values)
+		if err != nil || !ok {
+			t.Fatalf("%s: %v %v", name, ok, err)
+		}
+		if list := got.(spec.List[electricalpowermeasurement.MeasurementAccuracyStruct]); list[0].Measured != tc.want {
+			t.Errorf("%s: measured %v", name, list[0].Measured)
+		}
+	}
+}
+
 func TestFieldWithoutASourceIsNamedOrLeftOut(t *testing.T) {
 	p := placed(t, accuracyRows(), "synthetic.maximum")
 	if !reflect.DeepEqual(p.Missing, []string{"Electrical Power Measurement.Accuracy[0].Measured"}) || len(p.Dynamic) != 0 {
