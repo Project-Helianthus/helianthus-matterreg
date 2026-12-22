@@ -1,5 +1,6 @@
-// Package composition loads the accepted composition file for the factory.
-// One source is keyed by resource kind. Callers receive a copy.
+// Package composition holds the typed composition profile and loads the accepted
+// composition file. One source is keyed by resource kind. Callers receive a
+// copy. Package targets/catalog joins the profiles of the device kinds.
 package composition
 
 import (
@@ -21,6 +22,9 @@ const (
 	OriginSemreg   = string(pilot.OriginSemreg)
 	OriginDeclared = string(pilot.OriginDeclared)
 	OriginMissing  = string(pilot.OriginMissing)
+	// OriginFields marks a list or structure attribute whose value is built
+	// from the rows of the same attribute that name a Field.
+	OriginFields = "fields"
 )
 
 // CommandRow is one mapped attribute or request command.
@@ -41,7 +45,17 @@ type ServerRow struct {
 	Revision  uint32
 }
 
-// AttributeRow is one typed attribute source copied from the pilot table.
+// AttributeRow is one typed attribute source, or the source of one member of a
+// list or structure attribute.
+//
+// Field names the member by its path: member names separated by a dot, a list
+// entry by its index in brackets, as in "[0].AccuracyRanges[0].RangeMin". The
+// members make the value only when the attribute's own row, the one without a
+// Field, has the origin OriginFields.
+//
+// DimensionValue, when set, is the token of the symbol the fact's Dimension
+// must carry. Symbols gives the Matter value of each symbol of an enumeration
+// by the symbol's full name, its namespace and token joined by a dot.
 type AttributeRow struct {
 	PartKey     string
 	ClusterID   uint32
@@ -61,12 +75,19 @@ type AttributeRow struct {
 	Reason      string
 	Declared    any
 	Detail      string
+
+	DimensionValue string
+	Symbols        map[string]uint64
 }
 
 // ReportName names a missing mandatory row.
 func (r AttributeRow) ReportName() string {
 	name := r.ClusterName + "." + r.Name
-	if r.Field != "" {
+	switch {
+	case r.Field == "":
+	case r.Field[0] == '[':
+		name += r.Field
+	default:
 		name += "." + r.Field
 	}
 	return name
@@ -145,7 +166,7 @@ func Load() (Source, error) {
 		profile.Document = bytes.Clone(entry)
 		profiles = append(profiles, profile)
 	}
-	return sourceFrom(profiles)
+	return NewSource(profiles)
 }
 
 // Lookup returns a copy of the profile for kind.
@@ -166,7 +187,9 @@ func (s Source) Profiles() []Profile {
 	return profiles
 }
 
-func sourceFrom(profiles []Profile) (Source, error) {
+// NewSource indexes the profiles by resource kind. A malformed profile, an empty
+// kind and a kind that has two profiles are refused.
+func NewSource(profiles []Profile) (Source, error) {
 	source := Source{byKind: make(map[string]Profile, len(profiles))}
 	for _, profile := range profiles {
 		if err := validateProfile(profile); err != nil {
@@ -221,26 +244,34 @@ func validateProfile(profile Profile) error {
 }
 
 func pilotProfile() (Profile, error) {
-	rows := pilot.Rows()
-	attributes := make([]AttributeRow, len(rows))
+	return Profile{
+		Kind: pilot.ResourceKind, Document: pilot.Document(), Attributes: FromPilotRows(pilot.Rows()),
+		Commands: []CommandRow{}, Parts: []PartSpec{}, Folds: FromPilotFolds(pilot.Folds()),
+	}, nil
+}
+
+// FromPilotRows returns rows stated in the pilot table's form as profile rows.
+func FromPilotRows(rows []pilot.AttributeRow) []AttributeRow {
+	out := make([]AttributeRow, len(rows))
 	for i, row := range rows {
-		attributes[i] = AttributeRow{
+		out[i] = AttributeRow{
 			ClusterID: row.ClusterID, ClusterName: row.ClusterName, AttributeID: row.AttributeID,
 			Name: row.Name, MatterType: row.MatterType, Nullable: row.Nullable, Mandatory: row.Mandatory,
 			Field: row.Field, Origin: string(row.Origin), PackID: row.PackID, PackVersion: row.PackVersion,
-			Element: row.Element, Dimension: row.Dimension, Encoder: row.Encoder, Reason: row.Reason, Declared: row.Declared, Detail: row.Detail,
+			Element: row.Element, Dimension: row.Dimension, Encoder: row.Encoder, Reason: row.Reason,
+			Declared: cloneValue(row.Declared), Detail: row.Detail,
 		}
 	}
-	folds := pilot.Folds()
-	copied := make([]Fold, len(folds))
+	return out
+}
+
+// FromPilotFolds returns folds stated in the pilot's form as profile folds.
+func FromPilotFolds(folds []pilot.Fold) []Fold {
+	out := make([]Fold, len(folds))
 	for i, fold := range folds {
-		copied[i] = Fold{Name: fold.Name, Kind: fold.Kind, SourceItems: append([]string(nil), fold.SourceItems...), Description: fold.Description, Declared: fold.Declared}
+		out[i] = Fold{Name: fold.Name, Kind: fold.Kind, SourceItems: append([]string(nil), fold.SourceItems...), Description: fold.Description, Declared: fold.Declared}
 	}
-	profile := Profile{
-		Kind: pilot.ResourceKind, Document: pilot.Document(), Attributes: attributes,
-		Commands: []CommandRow{}, Parts: []PartSpec{}, Folds: copied,
-	}
-	return profile, nil
+	return out
 }
 
 func cloneProfile(profile Profile) Profile {
@@ -257,6 +288,7 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 	out := append([]AttributeRow(nil), rows...)
 	for i := range out {
 		out[i].Declared = cloneValue(rows[i].Declared)
+		out[i].Symbols = maps.Clone(rows[i].Symbols)
 	}
 	return out
 }

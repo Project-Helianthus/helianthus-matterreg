@@ -47,7 +47,7 @@ func TestLoadAcceptedPilot(t *testing.T) {
 	if !ok || len(again.Commands) != 0 {
 		t.Fatal("lookup shares command storage")
 	}
-	if _, err := sourceFrom([]Profile{profile, profile}); err == nil {
+	if _, err := NewSource([]Profile{profile, profile}); err == nil {
 		t.Fatal("duplicate resource kind accepted")
 	}
 }
@@ -162,9 +162,9 @@ func TestPilotKindResolvesOnceWithComposedIdentity(t *testing.T) {
 }
 
 func TestProfilesReturnsEveryKindWithoutSharingRows(t *testing.T) {
-	source, err := sourceFrom([]Profile{
+	source, err := NewSource([]Profile{
 		{Kind: "synthetic.z", Attributes: []AttributeRow{{Name: "last"}}},
-		{Kind: "synthetic.a", Attributes: []AttributeRow{{Name: "first"}}},
+		{Kind: "synthetic.a", Attributes: []AttributeRow{{Name: "first", Symbols: map[string]uint64{"one": 1}}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -174,8 +174,9 @@ func TestProfilesReturnsEveryKindWithoutSharingRows(t *testing.T) {
 		t.Fatalf("profiles = %+v, want both kinds in order", profiles)
 	}
 	profiles[0].Attributes[0].Name = "changed"
+	profiles[0].Attributes[0].Symbols["one"] = 2
 	profile, ok := source.Lookup("synthetic.a")
-	if !ok || profile.Attributes[0].Name != "first" {
+	if !ok || profile.Attributes[0].Name != "first" || profile.Attributes[0].Symbols["one"] != 1 {
 		t.Fatalf("profile enumeration shared attribute storage: %+v", profile)
 	}
 }

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The Matter driver uses the composition profile of every mapped device kind.
+  The new package `targets/catalog` joins them, one profile per resource kind.
+  The driver no longer has a profile for `resource.phase`: the facts of a phase
+  or component go to the endpoint of the nearest resource that contains it and
+  has a profile, through the published relation. The resource's own fact is
+  preferred, and several contained facts for one attribute are not summed.
+  The node encodes power, voltage, current, energy, ratio, temperature, flow,
+  pressure and enumerations exactly or refuses the value with a named reason in
+  `Report.Values`. It carries list and structure attributes, among them the
+  measurement accuracy list and the semantic tag list. A mandatory tag list
+  without a declared value now counts as a missing row. A nullable attribute
+  whose fact has no usable value is null; one that is not nullable keeps its
+  last value, and without one the resource gets no endpoint. No shipped device
+  kind has a source for every mandatory attribute yet.
+
 - A host of the Matter driver can choose the UDP listen address and how the
   bridge announces itself: announcement off, the announced host name and the
   announced interfaces. `driver.Options` gains `listen`, `announce_off`,

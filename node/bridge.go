@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"thingfabric.dev/go-fabric/endpoint"
 	gfnode "thingfabric.dev/go-fabric/node"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/publication"
@@ -59,6 +61,10 @@ const (
 // Resource is one live SemReg resource handed to Apply: the catalog elements
 // it carries, the relation keys it was composed from and the encoded value of
 // each served attribute.
+//
+// Contained lists the resources whose facts it carries because it contains
+// them. Absent names the rows no fact states although the resource carries the
+// row's element. ValueRefusals names the values that were not encoded.
 type Resource struct {
 	ID           string
 	Kind         string
@@ -67,6 +73,10 @@ type Resource struct {
 	Elements     []string
 	RelationKeys []string
 	Values       map[Selector]Value
+
+	Contained     []string
+	Absent        map[Selector]struct{}
+	ValueRefusals []ValueRefusal
 }
 
 // PartReport is the report of one protocol part.
@@ -78,7 +88,9 @@ type PartReport struct {
 	Rows            []string
 }
 
-// EndpointReport is the composition record of one endpoint.
+// EndpointReport is the composition record of one endpoint. ResourceIDs starts
+// with the resource the endpoint stands for; the resources it contains whose
+// facts it carries follow.
 type EndpointReport struct {
 	ResourceIDs  []string
 	RelationKeys []string
@@ -96,11 +108,21 @@ type Refusal struct {
 	Missing    []string
 }
 
+// ValueRefusal names a fact value that is not served and why. The attribute is
+// treated as one whose fact has no usable value.
+type ValueRefusal struct {
+	ResourceID string
+	Row        string
+	Element    string
+	Reason     string
+}
+
 // Report is the outcome of the last Apply.
 type Report struct {
 	Endpoints []EndpointReport
 	Withheld  []publication.Withholding
 	Refused   []Refusal
+	Values    []ValueRefusal
 }
 
 // Errors of the bridge lifecycle.
@@ -250,11 +272,46 @@ func (b *Bridge) Report() Report {
 	return b.report
 }
 
+// plan is one endpoint to serve. values holds the SDK Go value of every dynamic
+// row, nil for null.
 type plan struct {
 	resource Resource
 	rows     *partRows
+	values   map[Selector]any
 	shape    string
 	commands map[Selector][]composition.CommandRow
+}
+
+func (p plan) initial() map[Selector]Value {
+	out := make(map[Selector]Value, len(p.values))
+	for selector, value := range p.values {
+		if value == nil {
+			out[selector] = Value{Null: true}
+		} else {
+			out[selector] = Value{Value: typed{value}}
+		}
+	}
+	return out
+}
+
+// taggedMount is a mount whose Descriptors serve the semantic tags of the rows.
+type taggedMount struct {
+	*Mount
+	rows *partRows
+}
+
+// Spec implements the SDK's node.Endpoint.
+func (m taggedMount) Spec() endpoint.Spec {
+	out := m.Mount.Spec()
+	setTags(&out, m.rows)
+	return out
+}
+
+func setTags(out *endpoint.Spec, rows *partRows) {
+	out.Tags = rows.Tags
+	for i, child := range rows.Children {
+		setTags(&out.Parts[i], child)
+	}
 }
 
 // Apply brings the endpoints to the given live resources. A resource that
@@ -296,7 +353,12 @@ func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error
 		if !ok {
 			continue
 		}
-		p, refusal := b.plan(r, set)
+		for _, refused := range r.ValueRefusals {
+			if _, ok := set[refused.Element]; ok {
+				report.Values = append(report.Values, refused)
+			}
+		}
+		p, refusal := b.plan(r, set, &report)
 		if refusal != nil {
 			report.Refused = append(report.Refused, *refusal)
 			continue
@@ -314,19 +376,64 @@ func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error
 	return report, nil
 }
 
-func (b *Bridge) plan(r Resource, admitted map[string]struct{}) (plan, *Refusal) {
+func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) (plan, *Refusal) {
 	profile, ok := b.profiles[r.Kind]
 	if !ok {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "no composition profile for kind " + r.Kind}
 	}
-	rows, err := classify(profile, admitted)
+	rows, err := classifyFed(profile, func(selector Selector, element string) bool {
+		_, ok := admitted[element]
+		_, absent := r.Absent[selector]
+		return ok && !absent
+	})
 	if err != nil {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: err.Error()}
 	}
 	if missing := missingOf(rows); len(missing) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows have neither a transformed element nor a declared value", Missing: missing}
 	}
-	return plan{resource: r, rows: rows, shape: shapeOf(r.Kind, rows), commands: commandRows(profile)}, nil
+	var last map[Selector]any
+	if mounted, ok := b.mounted[r.ID]; ok && mounted.resource.Kind == r.Kind {
+		last = mounted.applied
+	}
+	values := map[Selector]any{}
+	if unknown := settle(rows, r, last, values, report); len(unknown) > 0 {
+		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
+	}
+	return plan{resource: r, rows: rows, values: values, shape: shapeOf(r.Kind, rows), commands: commandRows(profile)}, nil
+}
+
+// settle gives every dynamic row its value. A row whose fact has no usable value
+// is null where the attribute is nullable and otherwise keeps the last value
+// served. With no such value an optional attribute is not served, and a
+// mandatory one is returned by name.
+func settle(rows *partRows, r Resource, last, values map[Selector]any, report *Report) []string {
+	var unknown []string
+	served := rows.Dynamic[:0]
+	for _, row := range rows.Dynamic {
+		value, ok, err := resolve(row, r.Values)
+		if err != nil {
+			report.Values = append(report.Values, ValueRefusal{
+				ResourceID: r.ID, Row: rowName(rows.Role, row.Row), Element: row.Row.Element, Reason: err.Error(),
+			})
+		}
+		if !ok && !row.Row.Nullable {
+			value, ok = last[row.Selector]
+			if !ok {
+				if row.Row.Mandatory {
+					unknown = append(unknown, rowName(rows.Role, row.Row))
+				}
+				continue
+			}
+		}
+		values[row.Selector] = value
+		served = append(served, row)
+	}
+	rows.Dynamic = served
+	for _, child := range rows.Children {
+		unknown = append(unknown, settle(child, r, last, values, report)...)
+	}
+	return unknown
 }
 
 func shapeOf(kind string, rows *partRows) string {
@@ -377,7 +484,7 @@ func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans ma
 	built := map[string]*Mount{}
 	ports := &CommandPorts{Input: b.cfg.Input, Operations: b.operations}
 	compose := func(p plan) bool {
-		mount, err := composeEndpoint(p.resource.ID, p.rows, p.resource.Values, p.commands, ports)
+		mount, err := composeEndpoint(p.resource.ID, p.rows, p.initial(), p.commands, ports)
 		if err != nil {
 			report.Refused = append(report.Refused, Refusal{ResourceID: p.resource.ID, Reason: err.Error()})
 			delete(plans, p.resource.ID)
@@ -407,12 +514,12 @@ func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans ma
 			}
 		}
 		for _, p := range replaceList {
-			if err := batch.Replace(RootKey(p.resource.ID), built[p.resource.ID]); err != nil {
+			if err := batch.Replace(RootKey(p.resource.ID), taggedMount{built[p.resource.ID], p.rows}); err != nil {
 				return err
 			}
 		}
 		for _, p := range addList {
-			if err := batch.Add(built[p.resource.ID]); err != nil {
+			if err := batch.Add(taggedMount{built[p.resource.ID], p.rows}); err != nil {
 				return err
 			}
 		}
@@ -425,41 +532,9 @@ func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans ma
 		delete(b.mounted, id)
 	}
 	for _, p := range append(replaceList, addList...) {
-		b.mounted[p.resource.ID] = &entry{mount: built[p.resource.ID], rows: p.rows, resource: p.resource, shape: p.shape, applied: appliedOf(p.rows, p.resource.Values)}
+		b.mounted[p.resource.ID] = &entry{mount: built[p.resource.ID], rows: p.rows, resource: p.resource, shape: p.shape, applied: p.values}
 	}
 	return nil
-}
-
-func appliedOf(rows *partRows, values map[Selector]Value) map[Selector]any {
-	out := map[Selector]any{}
-	var walk func(*partRows)
-	walk = func(p *partRows) {
-		for _, d := range p.Dynamic {
-			if v, ok := resolve(d.Row.MatterType, d.Row.Nullable, values, d.Selector); ok {
-				out[d.Selector] = v
-			}
-		}
-		for _, c := range p.Children {
-			walk(c)
-		}
-	}
-	walk(rows)
-	return out
-}
-
-func resolve(matterType string, nullable bool, values map[Selector]Value, sel Selector) (any, bool) {
-	value, ok := values[sel]
-	if !ok {
-		if nullable {
-			return nil, true
-		}
-		return nil, false
-	}
-	v, err := stored(matterType, nullable, value)
-	if err != nil {
-		return nil, false
-	}
-	return v, true
 }
 
 func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
@@ -475,16 +550,11 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 			continue
 		}
 		batches := map[Selector]map[uint32]any{}
-		next := map[Selector]any{}
 		var walk func(*partRows)
 		walk = func(rows *partRows) {
 			for _, d := range rows.Dynamic {
-				v, ok := resolve(d.Row.MatterType, d.Row.Nullable, p.resource.Values, d.Selector)
-				if !ok {
-					continue
-				}
-				next[d.Selector] = v
-				if old, had := e.applied[d.Selector]; had && old == v {
+				v := p.values[d.Selector]
+				if old, had := e.applied[d.Selector]; had && reflect.DeepEqual(old, v) {
 					continue
 				}
 				key := Selector{PartRole: d.PartRole, ClusterID: d.ClusterID}
@@ -508,7 +578,7 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 				continue
 			}
 			for attr, v := range values {
-				e.applied[Selector{key.PartRole, key.ClusterID, attr}] = v
+				e.applied[Selector{PartRole: key.PartRole, ClusterID: key.ClusterID, AttributeID: attr}] = v
 			}
 		}
 		e.resource = p.resource
@@ -530,7 +600,7 @@ func (b *Bridge) finish(report *Report) {
 
 func endpointReport(e *entry) EndpointReport {
 	out := EndpointReport{
-		ResourceIDs:  []string{e.resource.ID},
+		ResourceIDs:  append([]string{e.resource.ID}, e.resource.Contained...),
 		RelationKeys: append([]string(nil), e.resource.RelationKeys...),
 		Kind:         e.resource.Kind,
 		DeviceType:   e.rows.DeviceTypeID,

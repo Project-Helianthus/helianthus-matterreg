@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"thingfabric.dev/go-fabric/cluster/spec"
+	"thingfabric.dev/go-fabric/device"
+
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
@@ -16,17 +19,20 @@ const (
 	clusterBridgedBasicInf uint32 = 0x0039
 	attrDeviceTypeList     uint32 = 0x0000
 	attrServerList         uint32 = 0x0001
+	attrTagList            uint32 = 0x0004
 	attrFeatureMap         uint32 = 0xFFFC
 	attrClusterRevision    uint32 = 0xFFFD
 	attrFirstGlobal        uint32 = 0xFFF8
 )
 
 // Selector names one served attribute of one part. PartRole is empty for the
-// root endpoint.
+// root endpoint. Field is empty for the whole attribute and otherwise the path
+// of the one member of a list or structure attribute a row feeds.
 type Selector struct {
 	PartRole    string
 	ClusterID   uint32
 	AttributeID uint32
+	Field       string
 }
 
 // Value is the encoded value of one attribute. Null states the null value of a
@@ -46,19 +52,33 @@ type partRows struct {
 	Features     map[uint32]uint32
 	HasFeatures  map[uint32]bool
 	Declared     map[uint32]map[uint32]any
+	Tags         []device.SemanticTag
 	Dynamic      []dynamicRow
 	Missing      []string
 	Rows         []string
 	Children     []*partRows
 }
 
+// dynamicRow is one attribute whose value can change. Fields holds the member
+// rows of an attribute built from its fields and is nil for any other.
 type dynamicRow struct {
 	Selector
-	Row composition.AttributeRow
+	Row    composition.AttributeRow
+	Fields []composition.AttributeRow
 }
+
+// fed reports whether an admitted fact states a row.
+type fed func(selector Selector, element string) bool
 
 // classify walks the profile for one resource and its admitted elements.
 func classify(profile composition.Profile, admitted map[string]struct{}) (*partRows, error) {
+	return classifyFed(profile, func(_ Selector, element string) bool {
+		_, ok := admitted[element]
+		return ok
+	})
+}
+
+func classifyFed(profile composition.Profile, admitted fed) (*partRows, error) {
 	root := &partRows{}
 	typeID, servers, err := rootIdentity(profile.Attributes)
 	if err != nil {
@@ -78,7 +98,7 @@ func classify(profile composition.Profile, admitted map[string]struct{}) (*partR
 	return root, nil
 }
 
-func classifyPart(part composition.PartSpec, admitted map[string]struct{}) (*partRows, error) {
+func classifyPart(part composition.PartSpec, admitted fed) (*partRows, error) {
 	if part.Count > 1 {
 		return nil, fmt.Errorf("part %s is repeated %d times and the profile states no source-backed role for a repeat", part.Role, part.Count)
 	}
@@ -155,7 +175,7 @@ func parseID(v any) (uint32, error) {
 	}
 }
 
-func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitted map[string]struct{}) error {
+func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitted fed) error {
 	p.Features = map[uint32]uint32{}
 	p.HasFeatures = map[uint32]bool{}
 	p.Declared = map[uint32]map[uint32]any{}
@@ -163,13 +183,39 @@ func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitt
 	for _, id := range servers {
 		clusters[id] = struct{}{}
 	}
+	fields := map[Selector][]composition.AttributeRow{}
+	composed := map[Selector]bool{}
 	for _, row := range rows {
+		selector := Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}
+		if row.Field != "" {
+			fields[selector] = append(fields[selector], row)
+		} else if row.Origin == composition.OriginFields {
+			composed[selector] = true
+		}
+	}
+	for _, row := range rows {
+		if row.ClusterID == clusterDescriptor && row.AttributeID == attrTagList {
+			if err := placeTags(p, row); err != nil {
+				return err
+			}
+			continue
+		}
 		if row.ClusterID == clusterDescriptor || row.ClusterID == clusterBridgedBasicInf {
 			continue
 		}
 		clusters[row.ClusterID] = struct{}{}
 		if row.Mandatory || row.Origin != composition.OriginMissing {
 			p.Rows = append(p.Rows, row.ReportName())
+		}
+		selector := Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}
+		if composed[selector] {
+			if row.Field != "" {
+				continue
+			}
+			if err := placeFields(p, row, fields[selector], admitted); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := place(p, row, admitted); err != nil {
 			return err
@@ -185,7 +231,59 @@ func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitt
 	return nil
 }
 
-func place(p *partRows, row composition.AttributeRow, admitted map[string]struct{}) error {
+// placeTags reads the semantic tags of the part, which its Descriptor serves
+// from the moment it is composed. Only a declared value can state them.
+func placeTags(p *partRows, row composition.AttributeRow) error {
+	if row.Origin != composition.OriginDeclared {
+		if row.Mandatory {
+			p.Missing = append(p.Missing, row.ReportName())
+		}
+		return nil
+	}
+	value, err := modelValue(row.ClusterID, row.AttributeID, row.Declared)
+	if err != nil {
+		return fmt.Errorf("%s: %w", row.ReportName(), err)
+	}
+	tags, ok := value.(spec.List[device.SemanticTag])
+	if !ok {
+		return fmt.Errorf("%s: value %T is not a list of semantic tags", row.ReportName(), value)
+	}
+	p.Tags = tags
+	return nil
+}
+
+// placeFields places an attribute built from its fields. Its mandatory fields
+// need a source each; without one a mandatory attribute is missing and an
+// optional one is not served. An optional field without a source is left out.
+func placeFields(p *partRows, row composition.AttributeRow, fields []composition.AttributeRow, admitted fed) error {
+	if len(fields) == 0 {
+		return fmt.Errorf("%s is built from its fields and has no field row", row.ReportName())
+	}
+	dynamic := dynamicRow{Selector: Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}, Row: row}
+	var missing []string
+	for _, field := range fields {
+		selector := dynamic.Selector
+		selector.Field = field.Field
+		switch {
+		case field.Origin == composition.OriginDeclared,
+			field.Origin == composition.OriginSemreg && admitted(selector, field.Element):
+			dynamic.Fields = append(dynamic.Fields, field)
+		case field.Mandatory:
+			missing = append(missing, field.ReportName())
+		}
+	}
+	switch {
+	case len(missing) == 0 && len(dynamic.Fields) > 0:
+		p.Dynamic = append(p.Dynamic, dynamic)
+	case row.Mandatory && len(missing) == 0:
+		p.Missing = append(p.Missing, row.ReportName())
+	case row.Mandatory:
+		p.Missing = append(p.Missing, missing...)
+	}
+	return nil
+}
+
+func place(p *partRows, row composition.AttributeRow, admitted fed) error {
 	if row.AttributeID == attrClusterRevision || (row.AttributeID >= attrFirstGlobal && row.AttributeID < attrFeatureMap) {
 		return nil
 	}
@@ -202,7 +300,7 @@ func place(p *partRows, row composition.AttributeRow, admitted map[string]struct
 			p.Features[row.ClusterID], p.HasFeatures[row.ClusterID] = uint32(features), true
 			return nil
 		}
-		value, err := convert(row.MatterType, row.Declared)
+		value, err := convertRow(row, row.Declared)
 		if err != nil {
 			return fmt.Errorf("%s: %w", row.ReportName(), err)
 		}
@@ -214,13 +312,14 @@ func place(p *partRows, row composition.AttributeRow, admitted map[string]struct
 		if row.Field != "" {
 			return nil
 		}
-		if _, ok := admitted[row.Element]; !ok {
+		selector := Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}
+		if !admitted(selector, row.Element) {
 			if row.Mandatory {
 				p.Missing = append(p.Missing, row.ReportName())
 			}
 			return nil
 		}
-		p.Dynamic = append(p.Dynamic, dynamicRow{Selector{p.Role, row.ClusterID, row.AttributeID}, row})
+		p.Dynamic = append(p.Dynamic, dynamicRow{Selector: selector, Row: row})
 	default:
 		if row.Mandatory {
 			p.Missing = append(p.Missing, row.ReportName())
@@ -243,9 +342,226 @@ func missingOf(p *partRows) []string {
 	return out
 }
 
+func rowName(role string, row composition.AttributeRow) string {
+	if role == "" {
+		return row.ReportName()
+	}
+	return role + ":" + row.ReportName()
+}
+
+// typed is a value that is already in the SDK's Go form.
+type typed struct{ value any }
+
+// resolve returns the SDK Go value of one attribute from the values of its
+// resource. It reports false when the resource states no usable value for it.
+func resolve(row dynamicRow, values map[Selector]Value) (any, bool, error) {
+	if row.Fields == nil {
+		value, ok := values[row.Selector]
+		if !ok {
+			return nil, false, nil
+		}
+		if value.Null {
+			if !row.Row.Nullable {
+				return nil, false, fmt.Errorf("attribute is not nullable")
+			}
+			return nil, true, nil
+		}
+		v, err := convertRow(row.Row, value.Value)
+		return v, err == nil, err
+	}
+	var tree any
+	for _, field := range row.Fields {
+		member := field.Declared
+		if field.Origin == composition.OriginSemreg {
+			selector := row.Selector
+			selector.Field = field.Field
+			value, ok := values[selector]
+			switch {
+			case ok && !value.Null:
+				member = value.Value
+			case field.Nullable:
+				member = nil
+			case field.Mandatory:
+				return nil, false, nil
+			default:
+				continue
+			}
+		}
+		path, err := parsePath(field.Field)
+		if err != nil {
+			return nil, false, err
+		}
+		if tree, err = insert(tree, path, member); err != nil {
+			return nil, false, fmt.Errorf("field %s: %w", field.Field, err)
+		}
+	}
+	if tree == nil {
+		return nil, false, nil
+	}
+	v, err := modelValue(row.ClusterID, row.AttributeID, flatten(tree))
+	return v, err == nil, err
+}
+
+// parsePath splits a field path into member names and list indexes.
+func parsePath(path string) ([]any, error) {
+	var steps []any
+	for _, segment := range strings.Split(path, ".") {
+		name, indexes, indexed := strings.Cut(segment, "[")
+		if name != "" {
+			steps = append(steps, name)
+		}
+		if !indexed {
+			if name == "" {
+				return nil, fmt.Errorf("field path %q is malformed", path)
+			}
+			continue
+		}
+		index, err := strconv.ParseUint(strings.TrimSuffix(indexes, "]"), 10, 16)
+		if err != nil || !strings.HasSuffix(indexes, "]") {
+			return nil, fmt.Errorf("field path %q is malformed", path)
+		}
+		steps = append(steps, int(index))
+	}
+	return steps, nil
+}
+
+type leaf struct{ value any }
+
+func insert(node any, path []any, value any) (any, error) {
+	if len(path) == 0 {
+		if node != nil {
+			return nil, fmt.Errorf("the member is stated twice")
+		}
+		return leaf{value}, nil
+	}
+	if node == nil {
+		node = map[any]any{}
+	}
+	members, ok := node.(map[any]any)
+	if !ok {
+		return nil, fmt.Errorf("the member is a value and a structure")
+	}
+	for known := range members {
+		if _, index := known.(int); index != isIndex(path[0]) {
+			return nil, fmt.Errorf("the member is a list and a structure")
+		}
+	}
+	child, err := insert(members[path[0]], path[1:], value)
+	if err != nil {
+		return nil, err
+	}
+	members[path[0]] = child
+	return members, nil
+}
+
+func isIndex(step any) bool { _, ok := step.(int); return ok }
+
+// flatten returns the tree as nested lists and name-keyed maps. The entries of a
+// list keep the order of their indexes.
+func flatten(node any) any {
+	members, ok := node.(map[any]any)
+	if !ok {
+		return node.(leaf).value
+	}
+	var indexes []int
+	named := map[string]any{}
+	for step, child := range members {
+		if index, ok := step.(int); ok {
+			indexes = append(indexes, index)
+		} else {
+			named[step.(string)] = flatten(child)
+		}
+	}
+	if len(indexes) == 0 {
+		return named
+	}
+	sort.Ints(indexes)
+	list := make([]any, len(indexes))
+	for i, index := range indexes {
+		list[i] = flatten(members[index])
+	}
+	return list
+}
+
+// modelValue returns the SDK Go value of an attribute from nested lists,
+// name-keyed maps and scalars, by the type the SDK's data model gives the
+// attribute. A member the type does not define, a mandatory member that is
+// absent and a value of another type are refused.
+func modelValue(clusterID, attributeID uint32, v any) (any, error) {
+	definition := spec.Lookup(clusterID)
+	if definition == nil {
+		return nil, fmt.Errorf("cluster 0x%04X is not in the SDK's data model", clusterID)
+	}
+	attribute := definition.Attribute(attributeID)
+	if attribute == nil {
+		return nil, fmt.Errorf("attribute 0x%04X/0x%04X is not in the SDK's data model", clusterID, attributeID)
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := spec.EncodeJSON(spec.AttributeField(attribute), raw)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := spec.DecodeAttribute(definition, attributeID, encoded)
+	if err != nil {
+		return nil, err
+	}
+	if list, ok := decoded.([]any); ok {
+		return scalarList(attribute.Type.Entry, list)
+	}
+	return decoded, nil
+}
+
+// scalarList gives a list of scalars the element type the SDK writes; it writes
+// a list of any other element type as null.
+func scalarList(entry *spec.Field, list []any) (any, error) {
+	if entry == nil {
+		return nil, fmt.Errorf("the list has no entry type in the SDK's data model")
+	}
+	switch entry.Type.Kind {
+	case spec.KindUint, spec.KindEnum, spec.KindBitmap:
+		return listOf[uint64](list)
+	case spec.KindInt:
+		return listOf[int64](list)
+	case spec.KindBool:
+		return listOf[bool](list)
+	case spec.KindString:
+		return listOf[string](list)
+	}
+	return nil, fmt.Errorf("a list of %s has no value conversion", entry.Type.Name)
+}
+
+func listOf[T any](list []any) (any, error) {
+	out := make([]T, len(list))
+	for i, item := range list {
+		v, ok := item.(T)
+		if !ok {
+			return nil, fmt.Errorf("list entry %d is %T", i, item)
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// convertRow returns the SDK Go value of an attribute from an encoded or
+// declared value: by the row's own type for a boolean or an integer, and by the
+// SDK's data model for every other type.
+func convertRow(row composition.AttributeRow, v any) (any, error) {
+	if _, _, integer := integerKind(row.MatterType); integer || row.MatterType == "bool" {
+		return convert(row.MatterType, v)
+	}
+	return modelValue(row.ClusterID, row.AttributeID, v)
+}
+
 // convert returns the SDK Go value for a Matter type from an encoded or
-// declared value. An integer may arrive as a Go integer or as decimal text.
+// declared value. An integer may arrive as a Go integer or as decimal text. A
+// value already in the SDK's form is returned as it is.
 func convert(matterType string, v any) (any, error) {
+	if sdk, ok := v.(typed); ok {
+		return sdk.value, nil
+	}
 	if matterType == "bool" {
 		switch b := v.(type) {
 		case bool:
@@ -329,6 +645,11 @@ func toInt(v any) (int64, error) {
 		return int64(n), nil
 	case int64:
 		return n, nil
+	case uint64:
+		if n > math.MaxInt64 {
+			return 0, fmt.Errorf("value %d is outside the signed 64-bit range", n)
+		}
+		return int64(n), nil
 	case float64:
 		if n != math.Trunc(n) || math.Abs(n) > 1<<53 {
 			return 0, fmt.Errorf("value %v is not an integer", n)
@@ -347,6 +668,9 @@ func toInt(v any) (int64, error) {
 }
 
 func toUint(v any) (uint64, error) {
+	if n, ok := v.(uint64); ok {
+		return n, nil
+	}
 	n, err := toInt(v)
 	if err != nil {
 		if s, ok := v.(string); ok {
