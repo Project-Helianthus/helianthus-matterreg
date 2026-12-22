@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -49,6 +50,11 @@ type Mount struct {
 	mu      sync.Mutex
 	written map[Selector]bool
 	served  map[Selector]any
+
+	// setting is held while values are set on the servers, so that a refresh and
+	// the end of a write do not mix. refreshes counts the refreshes applied.
+	setting   sync.Mutex
+	refreshes uint64
 }
 
 // markWritten records that a controller's write of a cluster was carried out:
@@ -84,6 +90,63 @@ func (m *Mount) lastServed() map[Selector]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.served
+}
+
+func (m *Mount) refreshCount() uint64 {
+	m.setting.Lock()
+	defer m.setting.Unlock()
+	return m.refreshes
+}
+
+// settle ends a write of a cluster that began at the given count of refreshes. A
+// refresh applied since then can have set the value read back before the server
+// stored the value written, so the values of the last refresh are set again.
+// Without such a refresh the value read back is still to come.
+func (m *Mount) settle(cluster Selector, since uint64) {
+	m.setting.Lock()
+	defer m.setting.Unlock()
+	if m.refreshes == since {
+		return
+	}
+	values := map[uint32]any{}
+	for selector, value := range m.lastServed() {
+		if selector.PartRole == cluster.PartRole && selector.ClusterID == cluster.ClusterID {
+			values[selector.AttributeID] = value
+		}
+	}
+	setter, ok := m.Servers[cluster.PartRole][cluster.ClusterID]
+	if !ok || setter.SetAttributes(values) != nil {
+		m.markWritten(cluster.PartRole, cluster.ClusterID)
+	}
+}
+
+// settleWrites settles every write of a server after the server stored it. The
+// returned function is called at the start of the write veto.
+func (m *Mount) settleWrites(srv contract.ClusterServer, cluster Selector) (begin func()) {
+	if thermostat, ok := srv.(*thermostatServer); ok {
+		thermostat.settling = func() func() {
+			since := m.refreshCount()
+			return func() { m.settle(cluster, since) }
+		}
+		return func() {}
+	}
+	notifier, ok := srv.(contract.AttributeChangeNotifier)
+	if !ok {
+		return func() {}
+	}
+	// The SDK's generic server runs the veto and the store of one write before the
+	// veto of the next, and tells its listeners after both. A write that begins
+	// therefore settles the one before it, whose listener may not have run yet.
+	var since atomic.Uint64
+	notifier.OnAttributeChange(func(change contract.Change) {
+		if change.Origin == contract.OriginControllerWrite {
+			m.settle(cluster, since.Load())
+		}
+	})
+	return func() {
+		m.settle(cluster, since.Load())
+		since.Store(m.refreshCount())
+	}
 }
 
 // Spec implements the SDK's node.Endpoint.
@@ -237,6 +300,8 @@ var limitOf = map[uint32]uint32{
 type thermostatServer struct {
 	*thermo.ThermostatServer
 	hidden map[uint32]bool
+	// settling begins a write and returns what ends it; nil without command rows.
+	settling func() func()
 }
 
 func newThermostat(features uint32, initial map[uint32]any) (*thermostatServer, error) {
@@ -302,6 +367,9 @@ func (s *thermostatServer) MatterWrite(ctx context.Context, id uint32, value any
 func (s *thermostatServer) MatterWriteChanged(ctx context.Context, id uint32, value any) (bool, error) {
 	if s.hidden[id] {
 		return false, spec.Errorf(im.StatusUnsupportedAttribute, "thermostat: attribute 0x%04X is not served", id)
+	}
+	if s.settling != nil {
+		defer s.settling()()
 	}
 	return s.ThermostatServer.MatterWriteChanged(ctx, id, value)
 }

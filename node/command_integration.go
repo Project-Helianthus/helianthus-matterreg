@@ -59,6 +59,10 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 	if !ok {
 		return fmt.Errorf("%w: %T", ErrNoVeto, srv)
 	}
+	begin := func() {}
+	if len(rows) > 0 {
+		begin = mount.settleWrites(srv, Selector{PartRole: rows[0].PartKey, ClusterID: rows[0].ClusterID})
+	}
 	veto.SetBeforeWrite(func(ctx context.Context, attrID uint32, value any) error {
 		if srv.MatterClusterID() == thermostat.ClusterID && attrID == thermostat.AttrControlSequenceOfOperation {
 			// The server takes a write of any valid value and keeps its own.
@@ -68,6 +72,7 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 		if !ok {
 			return ErrUnmapped
 		}
+		begin()
 		if err := dispatcher.Write(ctx, row, value); err != nil {
 			return err
 		}

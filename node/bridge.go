@@ -679,6 +679,7 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 		if !ok {
 			continue
 		}
+		e.mount.setting.Lock()
 		written := e.mount.takeWritten()
 		batches := map[Selector]map[uint32]any{}
 		var walk func(*partRows)
@@ -714,6 +715,8 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 		}
 		e.resource = p.resource
 		e.mount.setServed(e.applied)
+		e.mount.refreshes++
+		e.mount.setting.Unlock()
 	}
 }
 

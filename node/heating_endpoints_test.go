@@ -96,6 +96,7 @@ type house struct {
 	routes    bool
 	status    driver.OperationStatus
 	readback  func(element string, wished semreg.Value) semreg.Value
+	returning func()
 	requests  []driver.OperationRequest
 	requested []graph.LensRequest
 }
@@ -324,7 +325,17 @@ func (*house) SumMembers(context.Context, graph.CutRef, graph.LensRequest, semre
 	return graph.MemberSum{}, errors.New("not used")
 }
 
+// run carries out an operation. returning runs after its commit and before the
+// call returns.
 func (h *house) run(request driver.OperationRequest) (driver.OperationResult, error) {
+	result, err := h.carryOut(request)
+	if h.returning != nil {
+		h.returning()
+	}
+	return result, err
+}
+
+func (h *house) carryOut(request driver.OperationRequest) (driver.OperationResult, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for i, argument := range request.Arguments {
@@ -792,6 +803,99 @@ func TestAHeatingSetpointIsDispatchedOnceAndReadBack(t *testing.T) {
 	h.sent(occupied + "30315e-2 unit.kelvin")
 	h.refresh()
 	h.awaitLast("the upper limit", reports, 3000)
+}
+
+// TestTheValueReadBackStaysWhenItIsAppliedBeforeTheWriteReturns applies the commit
+// of the readback while the operation call is still returning. The server stores
+// the value written after that, and no later commit comes.
+func TestTheValueReadBackStaysWhenItIsAppliedBeforeTheWriteReturns(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.zone("zone-a"); h.circuit("dhw-a"); h.pump("pump-a") })
+	const (
+		zoneSetpoint, zoneMaximum = "thermal.setpoint.occupied_heating", "thermal.limit.maximum_heating_setpoint"
+		waterSetpoint, pumpMode   = "thermal.setpoint.dhw_temperature_setpoint", "thermal.mode.pump_operation"
+	)
+	back := map[string]semreg.Value{}
+	h.readback = func(element string, _ semreg.Value) semreg.Value { return back[element] }
+	refresh := func() {
+		if _, err := h.bridge.Refresh(h.ctx); err != nil {
+			t.Errorf("refresh: %v", err)
+		}
+	}
+	for _, step := range []struct {
+		name, resource, element string
+		cluster, attribute      uint32
+		value                   spec.Encodable
+		readback                *semreg.Value
+		want                    any
+	}{
+		{"a rounded setpoint", "zone-a", zoneSetpoint, clusterThermostat, attrHeating, spec.Int16(2237), celsius(2250), int64(2250)},
+		{"a setpoint the device did not move", "zone-a", zoneSetpoint, clusterThermostat, attrHeating, spec.Int16(2300), celsius(2250), int64(2250)},
+		{"a setpoint taken as written", "zone-a", zoneSetpoint, clusterThermostat, attrHeating, spec.Int16(2200), celsius(2200), int64(2200)},
+		{"a limit", "zone-a", zoneMaximum, clusterThermostat, attrMaxHeat, spec.Int16(2885), celsius(2900), int64(2900)},
+		{"a hot water setpoint", "dhw-a", waterSetpoint, clusterThermostat, attrHeating, spec.Int16(5120), celsius(5100), int64(5100)},
+		{"a pump mode", "pump-a", pumpMode, clusterPump, 0x20, spec.Uint8(1), symbolOf(pumpMode, "maximum"), uint64(2)},
+		{"a pump mode the device did not move", "pump-a", pumpMode, clusterPump, 0x20, spec.Uint8(1), symbolOf(pumpMode, "maximum"), uint64(2)},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			h.t = t
+			back[step.element] = *step.readback
+			at := h.endpoint(step.resource)
+			h.returning = refresh
+			if status := h.write(at, step.cluster, step.attribute, step.value); status != im.StatusSuccess {
+				t.Fatalf("write: %v", status)
+			}
+			h.returning = nil
+			h.expect(at, step.cluster, map[uint32]any{step.attribute: step.want})
+			if sent := h.taken(); len(sent) != 1 {
+				t.Errorf("operations %q", sent)
+			}
+			h.refresh()
+			h.expect(at, step.cluster, map[uint32]any{step.attribute: step.want})
+		})
+	}
+}
+
+// TestTheValueReadBackStaysUnderContinuousRefreshes refreshes the bridge without
+// pause while a controller writes, as the driver does, so a refresh can end at any
+// point of a write.
+func TestTheValueReadBackStaysUnderContinuousRefreshes(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.zone("zone-a"); h.pump("pump-a") })
+	const pumpMode = "thermal.mode.pump_operation"
+	h.readback = func(element string, wished semreg.Value) semreg.Value {
+		if element == pumpMode {
+			return *symbolOf(pumpMode, "maximum")
+		}
+		return *celsius(2250)
+	}
+	zone, pump := h.endpoint("zone-a"), h.endpoint("pump-a")
+	for i := range 20 {
+		stop, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if _, err := h.bridge.Refresh(h.ctx); err != nil {
+						t.Errorf("refresh: %v", err)
+						return
+					}
+				}
+			}
+		}()
+		if status := h.write(zone, clusterThermostat, attrHeating, spec.Int16(int16(2200+i))); status != im.StatusSuccess {
+			t.Errorf("setpoint: %v", status)
+		}
+		if status := h.write(pump, clusterPump, 0x20, spec.Uint8(1)); status != im.StatusSuccess {
+			t.Errorf("pump mode: %v", status)
+		}
+		close(stop)
+		<-done
+		h.refresh()
+		h.expect(zone, clusterThermostat, map[uint32]any{attrHeating: int64(2250)})
+		h.expect(pump, clusterPump, map[uint32]any{0x20: uint64(2)})
+	}
 }
 
 // TestARefusedOperationChangesNothing covers what is refused before an operation
