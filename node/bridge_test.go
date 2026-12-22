@@ -1,6 +1,8 @@
 package node_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,9 +12,13 @@ import (
 	"testing"
 	"time"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	descriptordef "thingfabric.dev/go-fabric/cluster/spec/descriptor"
 	"thingfabric.dev/go-fabric/controller/client"
 	"thingfabric.dev/go-fabric/fabrictest"
+	gfnode "thingfabric.dev/go-fabric/node"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/node/nodetest"
@@ -596,5 +602,70 @@ func TestCommissionAndReadOnTheLoopbackInterface(t *testing.T) {
 	}
 	if v, null := nodetest.ReadInt(ctx, t, f.Site, pair, 2, nodetest.ClusterTemperature, nodetest.AttrMeasured); null || v != 2100 {
 		t.Fatalf("value %d null=%v", v, null)
+	}
+}
+
+var errRecorded = errors.New("test launcher records only")
+
+// configLauncher keeps the SDK configuration and starts nothing.
+type configLauncher struct{ got gfnode.Config }
+
+func (l *configLauncher) Launch(_ context.Context, cfg gfnode.Config) (node.Running, error) {
+	l.got = cfg
+	return nil, errRecorded
+}
+
+func TestNetworkConfigurationReachesTheSDKUnchanged(t *testing.T) {
+	cases := map[string]gfnode.Network{
+		"zero":             {},
+		"listen":           {Listen: "127.0.0.1:15540"},
+		"announcement off": {MDNS: gfnode.MDNS{Off: true}},
+		"host name":        {MDNS: gfnode.MDNS{HostName: "synthetic-host"}},
+		"interfaces":       {MDNS: gfnode.MDNS{Interfaces: []string{"synth1", "synth0"}}},
+		"all": {
+			Listen: "[::1]:15541",
+			MDNS:   gfnode.MDNS{Off: true, HostName: "other-host", Interfaces: []string{"synth2"}},
+		},
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := nodetest.Config(t.TempDir())
+			cfg.Listen, cfg.MDNS = want.Listen, want.MDNS
+			launcher := &configLauncher{}
+			bridge, err := node.NewWith(cfg, launcher)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := bridge.Start(bounded(t)); !errors.Is(err, errRecorded) {
+				t.Fatalf("start = %v", err)
+			}
+			if !reflect.DeepEqual(launcher.got.Network, want) {
+				t.Fatalf("network = %+v, want %+v", launcher.got.Network, want)
+			}
+		})
+	}
+}
+
+func TestSyntheticInputRelationsCarryTheirElementIdentity(t *testing.T) {
+	ctx := bounded(t)
+	input := nodetest.NewInput()
+	input.Publish(nil, []nodetest.Relation{
+		{Definition: "relation.synthetic", From: "assembly-a", To: "zone-a"},
+		{Definition: "contains", From: "zone-b", To: "assembly-b"},
+	})
+	cut, err := input.Capture(ctx, semdriver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lens, err := input.RetrieveLens(ctx, cut.Ref, graph.LensRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []graph.LensRelation{
+		{Definition: semreg.CoreElement("relation.synthetic", "1.0.0"), From: "assembly-a", To: "zone-a", InPlane: true},
+		{Definition: semreg.PackElement(semreg.DefinitionRef{ID: "contains"}), From: "zone-b", To: "assembly-b", InPlane: true},
+	}
+	if !reflect.DeepEqual(lens.Relations, want) {
+		t.Fatalf("relations = %+v", lens.Relations)
 	}
 }

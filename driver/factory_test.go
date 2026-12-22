@@ -1,4 +1,4 @@
-package driver_test
+package driver
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"flag"
 	"go/parser"
 	"go/token"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,8 +16,9 @@ import (
 	"time"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"thingfabric.dev/go-fabric/fabrictest"
+	gfnode "thingfabric.dev/go-fabric/node"
 
-	"github.com/Project-Helianthus/helianthus-matterreg/driver"
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/node/nodetest"
 )
@@ -48,7 +50,7 @@ func (*scopedOps) InvokeCallBound(context.Context, semdriver.OperationRequest) (
 
 func options(t *testing.T, store string) json.RawMessage {
 	t.Helper()
-	raw, err := json.Marshal(driver.Options{EndpointStore: store})
+	raw, err := json.Marshal(Options{EndpointStore: store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,12 +59,12 @@ func options(t *testing.T, store string) json.RawMessage {
 
 func TestBindFlagsRegistersBothOptionsWithTheFalseDefault(t *testing.T) {
 	fs := flag.NewFlagSet("host", flag.ContinueOnError)
-	read := driver.NewFactory().BindFlags(fs)
-	enabledFlag := fs.Lookup(driver.FlagEnabled)
+	read := NewFactory().BindFlags(fs)
+	enabledFlag := fs.Lookup(FlagEnabled)
 	if enabledFlag == nil || enabledFlag.Name != "matter-library-enabled" || enabledFlag.DefValue != "false" {
 		t.Fatalf("enabled flag: %+v", enabledFlag)
 	}
-	storeFlag := fs.Lookup(driver.FlagEndpointStore)
+	storeFlag := fs.Lookup(FlagEndpointStore)
 	if storeFlag == nil || storeFlag.Name != "matter-endpoint-store" {
 		t.Fatalf("store flag: %+v", storeFlag)
 	}
@@ -73,7 +75,7 @@ func TestBindFlagsRegistersBothOptionsWithTheFalseDefault(t *testing.T) {
 	if enabled || cfg.Enabled {
 		t.Fatal("the library is enabled by default")
 	}
-	plans, err := driver.NewFactory().Plan(cfg)
+	plans, err := NewFactory().Plan(cfg)
 	if err != nil || plans != nil {
 		t.Fatalf("disabled plan = %v, %v", plans, err)
 	}
@@ -82,7 +84,7 @@ func TestBindFlagsRegistersBothOptionsWithTheFalseDefault(t *testing.T) {
 func TestExplicitEnablementAndTheSelectedStoreReachPlanAfterParse(t *testing.T) {
 	dir := t.TempDir()
 	fs := flag.NewFlagSet("host", flag.ContinueOnError)
-	factory := driver.NewFactory()
+	factory := NewFactory()
 	read := factory.BindFlags(fs)
 	if err := fs.Parse([]string{"-matter-library-enabled", "-matter-endpoint-store", dir}); err != nil {
 		t.Fatal(err)
@@ -95,7 +97,7 @@ func TestExplicitEnablementAndTheSelectedStoreReachPlanAfterParse(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 1 || plans[0].Driver != driver.Kind || plans[0].Instance != driver.DefaultInstance {
+	if len(plans) != 1 || plans[0].Driver != Kind || plans[0].Instance != DefaultInstance {
 		t.Fatalf("plans = %+v", plans)
 	}
 	if len(plans[0].Transports) != 1 || plans[0].Transports[0].ConfigKey != dir {
@@ -106,21 +108,21 @@ func TestExplicitEnablementAndTheSelectedStoreReachPlanAfterParse(t *testing.T) 
 func TestASecondHostPassesTheSameOptionsWithoutFlags(t *testing.T) {
 	dir := t.TempDir()
 	cfg := semdriver.Config{Instance: "second", Enabled: true, Options: options(t, dir)}
-	plans, err := driver.NewFactory().Plan(cfg)
+	plans, err := NewFactory().Plan(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(plans) != 1 || plans[0].Instance != "second" || plans[0].Transports[0].ConfigKey != dir {
 		t.Fatalf("plans = %+v", plans)
 	}
-	instance, err := driver.NewFactory().Construct(context.Background(), plans[0])
+	instance, err := NewFactory().Construct(context.Background(), plans[0])
 	if err != nil || instance == nil {
 		t.Fatalf("construct: %v", err)
 	}
 }
 
 func TestPlanIsPureAndRefusesBadOptions(t *testing.T) {
-	factory := driver.NewFactory()
+	factory := NewFactory()
 	dir := t.TempDir()
 	cfg := semdriver.Config{Instance: "one", Enabled: true, Options: options(t, filepath.Join(dir, "absent")), SecretRef: "ref"}
 	first, err := factory.Plan(cfg)
@@ -162,17 +164,17 @@ func mustJSON(t *testing.T, v any) []byte {
 }
 
 func TestDescriptorDeclaresMatterKindAndNoFamily(t *testing.T) {
-	d := driver.NewFactory().Descriptor()
-	if !reflect.DeepEqual(d.Kinds, []semdriver.DriverKind{driver.Kind}) || len(d.Families) != 0 || d.Validate() != nil {
+	d := NewFactory().Descriptor()
+	if !reflect.DeepEqual(d.Kinds, []semdriver.DriverKind{Kind}) || len(d.Families) != 0 || d.Validate() != nil {
 		t.Fatalf("descriptor = %+v", d)
 	}
 }
 
 func TestConstructRefusesAPlanOfAnotherShape(t *testing.T) {
-	factory := driver.NewFactory()
+	factory := NewFactory()
 	for name, plan := range map[string]semdriver.InstancePlan{
 		"other driver": {Driver: "other", Instance: "i"},
-		"no transport": {Driver: driver.Kind, Instance: "i"},
+		"no transport": {Driver: Kind, Instance: "i"},
 	} {
 		if _, err := factory.Construct(context.Background(), plan); err == nil {
 			t.Errorf("%s constructed", name)
@@ -182,7 +184,7 @@ func TestConstructRefusesAPlanOfAnotherShape(t *testing.T) {
 
 func TestStartTakesTheSessionInputAndStopClosesIt(t *testing.T) {
 	dir := t.TempDir()
-	factory := driver.NewFactory()
+	factory := NewFactory()
 	plans, err := factory.Plan(semdriver.Config{Instance: "one", Enabled: true, Options: options(t, dir)})
 	if err != nil {
 		t.Fatal(err)
@@ -236,5 +238,257 @@ func TestDriverImportsNeitherTheHostNorTheRuntime(t *testing.T) {
 				t.Errorf("%s imports %s", name, path)
 			}
 		}
+	}
+}
+
+// networkCases varies each network member of Options alone and then all of them,
+// with the flags that select the same options and the SDK network configuration
+// they must become.
+var networkCases = []struct {
+	name    string
+	options Options
+	flags   []string
+	want    gfnode.Network
+}{
+	{name: "none"},
+	{
+		name: "listen", options: Options{Listen: "127.0.0.1:15540"},
+		flags: []string{"-matter-listen", "127.0.0.1:15540"},
+		want:  gfnode.Network{Listen: "127.0.0.1:15540"},
+	},
+	{
+		name: "other listen", options: Options{Listen: "[::1]:15541"},
+		flags: []string{"-matter-listen", "[::1]:15541"},
+		want:  gfnode.Network{Listen: "[::1]:15541"},
+	},
+	{
+		name: "announcement off", options: Options{AnnounceOff: true},
+		flags: []string{"-matter-announce-off"},
+		want:  gfnode.Network{MDNS: gfnode.MDNS{Off: true}},
+	},
+	{
+		name: "host name", options: Options{AnnounceHostName: "synthetic-host"},
+		flags: []string{"-matter-announce-host-name", "synthetic-host"},
+		want:  gfnode.Network{MDNS: gfnode.MDNS{HostName: "synthetic-host"}},
+	},
+	{
+		name: "interfaces", options: Options{AnnounceInterfaces: []string{"synth1", "synth0"}},
+		flags: []string{"-matter-announce-interfaces", "synth1,synth0"},
+		want:  gfnode.Network{MDNS: gfnode.MDNS{Interfaces: []string{"synth1", "synth0"}}},
+	},
+	{
+		name: "all",
+		options: Options{
+			Listen: "127.0.0.1:15542", AnnounceOff: true, AnnounceHostName: "other-host",
+			AnnounceInterfaces: []string{"synth2"},
+		},
+		flags: []string{
+			"-matter-listen", "127.0.0.1:15542", "-matter-announce-off",
+			"-matter-announce-host-name", "other-host", "-matter-announce-interfaces", "synth2",
+		},
+		want: gfnode.Network{
+			Listen: "127.0.0.1:15542",
+			MDNS:   gfnode.MDNS{Off: true, HostName: "other-host", Interfaces: []string{"synth2"}},
+		},
+	},
+}
+
+// recordingLauncher keeps the configuration the SDK is given.
+type recordingLauncher struct {
+	node.Launcher
+	got []gfnode.Config
+}
+
+func (l *recordingLauncher) Launch(ctx context.Context, cfg gfnode.Config) (node.Running, error) {
+	l.got = append(l.got, cfg)
+	return l.Launcher.Launch(ctx, cfg)
+}
+
+func sdkNetwork(t *testing.T, config semdriver.Config) gfnode.Network {
+	t.Helper()
+	plans, err := NewFactory().Plan(config)
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("plan = %+v, %v", plans, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	built, err := NewFactory().Construct(ctx, plans[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := built.(*instance)
+	input := nodetest.NewInput()
+	input.Publish(nil, nil)
+	launcher := &recordingLauncher{Launcher: &nodetest.SiteLauncher{Site: fabrictest.NewSite(t, fabrictest.Options{})}}
+	if err := configured.start(ctx, session{input: input, ops: &scopedOps{}}, launcher); err != nil {
+		t.Fatal(err)
+	}
+	if report := configured.Stop(ctx); !report.Confirmed || report.Err != nil {
+		t.Fatalf("stop = %+v", report)
+	}
+	if len(launcher.got) != 1 {
+		t.Fatalf("the SDK was configured %d times", len(launcher.got))
+	}
+	return launcher.got[0].Network
+}
+
+func TestSDKReceivesTheOptionsAsItsNetworkConfiguration(t *testing.T) {
+	for _, tc := range networkCases {
+		t.Run(tc.name, func(t *testing.T) {
+			selected := tc.options
+			selected.EndpointStore = t.TempDir()
+			raw, err := json.Marshal(selected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := sdkNetwork(t, semdriver.Config{Instance: "one", Enabled: true, Options: raw})
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("network = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFlagsReachTheSDKNetworkConfiguration(t *testing.T) {
+	for _, tc := range networkCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("host", flag.ContinueOnError)
+			read := NewFactory().BindFlags(fs)
+			args := append([]string{"-matter-library-enabled", "-matter-endpoint-store", t.TempDir()}, tc.flags...)
+			if err := fs.Parse(args); err != nil {
+				t.Fatal(err)
+			}
+			_, cfg := read()
+			if got := sdkNetwork(t, cfg); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("network = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNetworkFlagsDefaultToNoChoice(t *testing.T) {
+	fs := flag.NewFlagSet("host", flag.ContinueOnError)
+	read := NewFactory().BindFlags(fs)
+	for name, def := range map[string]string{
+		"matter-listen": "", "matter-announce-off": "false",
+		"matter-announce-host-name": "", "matter-announce-interfaces": "",
+	} {
+		if got := fs.Lookup(name); got == nil || got.DefValue != def {
+			t.Errorf("flag %s: %+v", name, got)
+		}
+	}
+	dir := t.TempDir()
+	if err := fs.Parse([]string{"-matter-library-enabled", "-matter-endpoint-store", dir}); err != nil {
+		t.Fatal(err)
+	}
+	_, cfg := read()
+	if string(cfg.Options) != string(options(t, dir)) {
+		t.Fatalf("options = %s", cfg.Options)
+	}
+	plans, err := NewFactory().Plan(cfg)
+	if err != nil || len(plans) != 1 || len(plans[0].Transports) != 1 {
+		t.Fatalf("plan without a network option = %+v, %v", plans, err)
+	}
+}
+
+func TestNetworkClaimConflictsOnlyWithTheSameStore(t *testing.T) {
+	claims := func(store string) []semdriver.TransportClaim {
+		raw, err := json.Marshal(Options{EndpointStore: store, Listen: "127.0.0.1:0", AnnounceOff: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans, err := NewFactory().Plan(semdriver.Config{Instance: "one", Enabled: true, Options: raw})
+		if err != nil || len(plans) != 1 || len(plans[0].Transports) != 2 {
+			t.Fatalf("plan = %+v, %v", plans, err)
+		}
+		if plans[0].Transports[0].ConfigKey != store {
+			t.Fatalf("store claim = %+v", plans[0].Transports[0])
+		}
+		return plans[0].Transports
+	}
+	dir := t.TempDir()
+	first, second := claims(filepath.Join(dir, "a")), claims(filepath.Join(dir, "b"))
+	if first[1].ConfigKey == second[1].ConfigKey {
+		t.Fatalf("two stores share the network claim key %q", first[1].ConfigKey)
+	}
+	for name, transports := range map[string][]semdriver.TransportClaim{
+		"other second claim": {first[0], first[0]},
+		"two network claims": {first[0], first[1], first[1]},
+		"network claim only": {first[1]},
+	} {
+		plan := semdriver.InstancePlan{Driver: Kind, Instance: "one", Transports: transports}
+		if _, err := NewFactory().Construct(context.Background(), plan); err == nil {
+			t.Errorf("%s constructed", name)
+		}
+	}
+}
+
+// freeLoopbackPorts returns n distinct UDP ports that are free on 127.0.0.1.
+func freeLoopbackPorts(t *testing.T, n int) []int {
+	t.Helper()
+	ports := make([]int, n)
+	for i := range ports {
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		ports[i] = conn.LocalAddr().(*net.UDPAddr).Port
+	}
+	return ports
+}
+
+func TestTwoBridgesListenOnTheirOwnLoopbackAddresses(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	factory := NewFactory()
+	ports := freeLoopbackPorts(t, 2)
+	bridges := make([]*instance, len(ports))
+	for i, port := range ports {
+		raw, err := json.Marshal(Options{
+			EndpointStore: t.TempDir(), Listen: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), AnnounceOff: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans, err := factory.Plan(semdriver.Config{Instance: "bridge-" + strconv.Itoa(i), Enabled: true, Options: raw})
+		if err != nil || len(plans) != 1 {
+			t.Fatalf("plan = %+v, %v", plans, err)
+		}
+		built, err := factory.Construct(ctx, plans[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		bridges[i] = built.(*instance)
+		input := nodetest.NewInput()
+		input.Publish(nil, nil)
+		if err := bridges[i].Start(ctx, session{input: input, ops: &scopedOps{}}); err != nil {
+			t.Fatalf("bridge %d: %v", i, err)
+		}
+		t.Cleanup(func() {
+			if report := built.Stop(context.Background()); !report.Confirmed || report.Err != nil {
+				t.Errorf("stop = %+v", report)
+			}
+		})
+	}
+	for i, port := range ports {
+		sdk := bridges[i].bridge.Node()
+		if got, want := sdk.LocalAddr(), net.JoinHostPort("127.0.0.1", strconv.Itoa(port)); got != want {
+			t.Errorf("bridge %d listens on %s, want %s", i, got, want)
+		}
+		if sdk.MDNSEnabled() {
+			t.Errorf("bridge %d announces", i)
+		}
+		if conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}); err == nil {
+			conn.Close()
+			t.Errorf("port %d is not held on 127.0.0.1", port)
+		}
+		// A wildcard listener would hold the port on every other address too.
+		conn, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback, Port: port})
+		if err != nil {
+			t.Errorf("port %d is held beyond 127.0.0.1: %v", port, err)
+			continue
+		}
+		conn.Close()
 	}
 }

@@ -141,8 +141,8 @@ func currentProjectionCatalog(t *testing.T) map[projection.RequestedItem]semreg.
 		}
 		items[item] = ref
 	}
-	if len(items) != 1220 {
-		t.Fatalf("current catalog has %d projection items, want 1220", len(items))
+	if len(items) != 1226 {
+		t.Fatalf("current catalog has %d projection items, want 1226", len(items))
 	}
 	return items
 }

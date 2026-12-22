@@ -172,6 +172,7 @@ func NewWith(cfg Config, launcher Launcher) (*Bridge, error) {
 
 func (b *Bridge) nodeConfig() gfnode.Config {
 	return gfnode.Config{
+		Network:            gfnode.Network{Listen: b.cfg.Listen, MDNS: b.cfg.MDNS},
 		Commissioning:      b.cfg.Commissioning,
 		ProductDescription: b.cfg.ProductDescription,
 		BasicInformation:   b.cfg.BasicInformation,

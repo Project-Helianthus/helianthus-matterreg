@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- A host of the Matter driver can choose the UDP listen address and how the
+  bridge announces itself: announcement off, the announced host name and the
+  announced interfaces. `driver.Options` gains `listen`, `announce_off`,
+  `announce_host_name` and `announce_interfaces`, the factory adds the
+  `-matter-listen`, `-matter-announce-off`, `-matter-announce-host-name` and
+  `-matter-announce-interfaces` flags, and `node.Config` gains `Listen` and
+  `MDNS`. The values go to the SDK's network configuration unchanged. With no
+  choice made the bridge listens and announces as before. A plan with a choice
+  carries a second transport claim, provider `matter.network`. The SemReg
+  requirement is raised, and the synthetic test input of `node/nodetest` states
+  lens relations with SemReg's element identity. The newer SemReg catalog
+  adds six thermal items, which the projection ledger lists as unmapped.
+
 - The development Matter bridge starts from SemReg’s catalog installation
   hierarchy, including when a site has no published resources.
 

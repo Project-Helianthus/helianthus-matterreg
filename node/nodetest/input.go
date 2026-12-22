@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -32,7 +33,8 @@ type Item struct {
 	Facts     []Fact
 }
 
-// Relation is one in-plane relation instance of a synthetic lens.
+// Relation is one in-plane relation instance of a synthetic lens. A Definition
+// that starts with "relation." is a core relation; any other is a pack relation.
 type Relation struct{ Definition, From, To string }
 
 // Kelvin is a quantity in kelvin. The coefficient is decimal text.
@@ -116,13 +118,21 @@ func (i *Input) Publish(items []Item, relations []Relation) {
 	}
 	for _, r := range relations {
 		result.Relations = append(result.Relations, graph.LensRelation{
-			Definition: semreg.DefinitionRef{ID: semreg.DefinitionID(r.Definition)},
+			Definition: relationElement(r.Definition),
 			From:       semreg.ResourceID(r.From), To: semreg.ResourceID(r.To), InPlane: true,
 		})
 	}
 	i.lenses[id] = result
 	i.current = id
 	i.commits = append(i.commits, commit{position: i.position, ref: result.Cut})
+}
+
+func relationElement(definition string) semreg.ElementRef {
+	id := semreg.DefinitionID(definition)
+	if strings.HasPrefix(definition, "relation.") {
+		return semreg.CoreElement(id, "1.0.0")
+	}
+	return semreg.PackElement(semreg.DefinitionRef{ID: id})
 }
 
 func (i *Input) cursor() driver.Cursor {

@@ -6,7 +6,7 @@ require thingfabric.dev/go-fabric v0.25.0
 
 require (
 	filippo.io/nistec v0.0.4 // indirect
-	github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261203220654-98e9f53e0b7b
+	github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261215231503-46c050e7dbbf
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
