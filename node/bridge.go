@@ -707,6 +707,10 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 			}
 			if err := setter.SetAttributes(values); err != nil {
 				report.Refused = append(report.Refused, Refusal{ResourceID: id, Reason: fmt.Sprintf("value change refused: %v", err)})
+				if written[key] {
+					// The server still holds the value written.
+					e.mount.markWritten(key.PartRole, key.ClusterID)
+				}
 				continue
 			}
 			for attr, v := range values {

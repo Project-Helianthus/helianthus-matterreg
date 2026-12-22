@@ -256,7 +256,8 @@ and not mounted.
 
 A temperature in kelvin becomes hundredths of a degree Celsius, rounded to the
 nearest step and a tie to the even one. A limit that would exclude the published
-setpoint counts as not published.
+setpoint counts as not published. So does a user limit outside the absolute limit
+that the endpoint then has; the absolute limit takes its place.
 
 **Operations.** Each value is checked against what the endpoint shows on the cut
 of the command. A refused value requests no operation and changes no attribute.

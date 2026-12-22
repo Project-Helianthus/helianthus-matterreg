@@ -11,6 +11,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
+	"thingfabric.dev/go-fabric/cluster/spec"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
@@ -461,7 +462,8 @@ func TestAFeatureFollowsItsElementsAndValues(t *testing.T) {
 }
 
 // Mutations caught: a limit equal to the value dropped, the wrong side of the
-// value compared, a dropped limit without a declared value still served.
+// value compared, a dropped limit without a declared value still served, a user
+// limit not compared with the absolute limit that is left.
 func TestALimitThatExcludesItsValueIsNotServed(t *testing.T) {
 	at := func(attribute uint32) Selector { return Selector{ClusterID: 0x0201, AttributeID: attribute} }
 	limit := func(attribute uint32, upper bool, declared any) dynamicRow {
@@ -477,6 +479,18 @@ func TestALimitThatExcludesItsValueIsNotServed(t *testing.T) {
 		"outside": {
 			map[Selector]any{at(0x12): int16(2100), at(3): int16(2101), at(4): int16(2099), at(0x15): int16(2101), at(0x16): int16(2099)},
 			map[Selector]any{at(0x12): int16(2100), at(3): int16(-5000), at(4): int16(15000)},
+		},
+		"user limits outside the absolute": {
+			map[Selector]any{at(0x12): int16(2100), at(3): int16(500), at(4): int16(2500), at(0x15): int16(499), at(0x16): int16(2501)},
+			map[Selector]any{at(0x12): int16(2100), at(3): int16(500), at(4): int16(2500)},
+		},
+		"user limits equal to the absolute": {
+			map[Selector]any{at(0x12): int16(2100), at(3): int16(500), at(4): int16(2500), at(0x15): int16(500), at(0x16): int16(2500)},
+			map[Selector]any{at(0x12): int16(2100), at(3): int16(500), at(4): int16(2500), at(0x15): int16(500), at(0x16): int16(2500)},
+		},
+		"user limits inside the declared absolute": {
+			map[Selector]any{at(0x12): int16(2100), at(3): int16(2200), at(4): int16(2000), at(0x15): int16(700), at(0x16): int16(3000)},
+			map[Selector]any{at(0x12): int16(2100), at(3): int16(-5000), at(4): int16(15000), at(0x15): int16(700), at(0x16): int16(3000)},
 		},
 		"no value": {
 			map[Selector]any{at(3): int16(2101), at(0x16): int16(2099)},
@@ -498,10 +512,51 @@ func TestALimitThatExcludesItsValueIsNotServed(t *testing.T) {
 					t.Errorf("%#x is %v, want %v", selector.AttributeID, values[selector], want)
 				}
 			}
-			dropped := !slices.ContainsFunc(rows.Dynamic, func(r dynamicRow) bool { return r.AttributeID == 0x15 })
-			if dropped != (name == "outside") {
-				t.Errorf("the user limit is dropped: %v", dropped)
+			for _, user := range []uint32{0x15, 0x16} {
+				_, given := tc.values[at(user)]
+				_, kept := tc.want[at(user)]
+				served := slices.ContainsFunc(rows.Dynamic, func(r dynamicRow) bool { return r.AttributeID == user })
+				if given && served != kept {
+					t.Errorf("the user limit %#x is served: %v, want %v", user, served, kept)
+				}
 			}
 		})
+	}
+}
+
+// refusingSetter is a server that refuses the values set while refuses is true.
+type refusingSetter struct {
+	refuses bool
+	held    map[uint32]any
+}
+
+func (s *refusingSetter) SetAttributes(values map[uint32]any) error {
+	if s.refuses {
+		return errors.New("refused")
+	}
+	maps.Copy(s.held, values)
+	return nil
+}
+
+// Mutation caught: a refused refresh forgets the write, so the value written
+// stays after the refusal ends.
+func TestARefusedRefreshKeepsTheWrite(t *testing.T) {
+	setpoint := Selector{ClusterID: 0x0201, AttributeID: 0x0012}
+	server := &refusingSetter{refuses: true, held: map[uint32]any{0x0012: int16(2237)}}
+	mount := &Mount{Servers: map[string]map[uint32]spec.AttributeSetter{"": {0x0201: server}}}
+	values := map[Selector]any{setpoint: int16(2250)}
+	b := &Bridge{mounted: map[string]*entry{"r": {
+		mount: mount, rows: &partRows{Dynamic: []dynamicRow{{Selector: setpoint}}}, applied: maps.Clone(values),
+	}}}
+	mount.markWritten("", 0x0201)
+	var report Report
+	b.updateValues(map[string]plan{"r": {values: values}}, &report)
+	if len(report.Refused) != 1 {
+		t.Fatalf("refusals %+v", report.Refused)
+	}
+	server.refuses = false
+	b.updateValues(map[string]plan{"r": {values: values}}, &report)
+	if got := server.held[0x0012]; got != int16(2250) {
+		t.Errorf("the server holds %v, want the value read back", got)
 	}
 }

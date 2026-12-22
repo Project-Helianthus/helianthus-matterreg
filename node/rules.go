@@ -13,6 +13,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
+	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
@@ -353,7 +354,8 @@ func featuresOf(role string, row composition.AttributeRow, admitted fed, known f
 }
 
 // applyLimits drops each limit that would exclude the value it limits: the
-// attribute then has its declared value or is not served.
+// attribute then has its declared value or is not served. It then drops each user
+// limit outside the absolute limit that is left, which takes its place.
 func applyLimits(rows *partRows, values map[Selector]any) error {
 	served := rows.Dynamic[:0]
 	for _, row := range rows.Dynamic {
@@ -376,8 +378,28 @@ func applyLimits(rows *partRows, values map[Selector]any) error {
 		}
 		served = append(served, row)
 	}
-	rows.Dynamic = served
+	rows.Dynamic = slices.DeleteFunc(served, func(row dynamicRow) bool {
+		if !outsideAbsolute(row, values) {
+			return false
+		}
+		delete(values, row.Selector)
+		return true
+	})
 	return nil
+}
+
+// outsideAbsolute reports whether a row is a user limit beyond the absolute limit
+// the endpoint has on the same side. The thermostat refuses such a pair.
+func outsideAbsolute(row dynamicRow, values map[Selector]any) bool {
+	absolute, isUser := limitOf[row.AttributeID]
+	if !isUser || row.ClusterID != thermostat.ClusterID || row.Row.Limit == nil {
+		return false
+	}
+	of := row.Selector
+	of.AttributeID = absolute
+	limit, isLimit := number(values[row.Selector])
+	bound, isBound := number(values[of])
+	return isLimit && isBound && excludes(bound, limit, row.Row.Limit.Upper)
 }
 
 func excludes(limit, value int64, upper bool) bool {

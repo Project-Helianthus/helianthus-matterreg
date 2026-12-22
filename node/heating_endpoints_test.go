@@ -1034,6 +1034,75 @@ func TestTheLimitsOfAZone(t *testing.T) {
 	}
 }
 
+// TestAUserLimitOutsideTheAbsoluteLimit covers a user limit a zone publishes
+// beyond its absolute limit: the absolute limit takes its place, the other values
+// follow and a write still ends in the value read back.
+func TestAUserLimitOutsideTheAbsoluteLimit(t *testing.T) {
+	const (
+		minimum, absoluteMaximum = "thermal.limit.minimum_heating_setpoint", "thermal.limit.absolute_maximum_heating_setpoint"
+		airTemperature           = "thermal.measurement.air_temperature"
+	)
+	h := startHeating(t, func(h *house) { h.zone("zone-a") })
+	accepted := func(report node.Report) {
+		t.Helper()
+		if len(report.Refused) != 0 {
+			t.Fatalf("refused %+v", report.Refused)
+		}
+	}
+	unserved := func(id string, attribute uint32) {
+		t.Helper()
+		list, _ := h.read(h.endpoint(id), clusterThermostat, attrAttributeList).([]any)
+		if len(list) == 0 || slices.Contains(list, any(uint64(attribute))) {
+			t.Errorf("%s: attributes %v, want none 0x%04X", id, list, attribute)
+		}
+	}
+	at := h.endpoint("zone-a")
+	// The stored value of the limit is one a controller wrote.
+	if status := h.write(at, clusterThermostat, attrMaxHeat, spec.Int16(2885)); status != im.StatusSuccess {
+		t.Fatalf("user limit: %v", status)
+	}
+	h.taken()
+	accepted(h.refresh())
+
+	accepted(h.change(func(h *house) {
+		h.set("zone-a", absoluteMaximum, celsius(2500))
+		h.set("zone-a", airTemperature, celsius(1800))
+	}))
+	if now := h.endpoint("zone-a"); now != at {
+		t.Fatalf("the endpoint number is %d, want %d", now, at)
+	}
+	h.expect(at, clusterThermostat, map[uint32]any{
+		attrLocalTemperature: int64(1800), attrHeating: int64(2100), attrAbsMaxHeat: int64(2500), attrMinHeat: int64(700),
+	})
+	unserved("zone-a", attrMaxHeat)
+	accepted(h.change(func(h *house) { h.set("zone-a", airTemperature, celsius(1900)) }))
+	h.expect(at, clusterThermostat, map[uint32]any{attrLocalTemperature: int64(1900)})
+
+	h.readback = func(string, semreg.Value) semreg.Value { return *celsius(2250) }
+	if status := h.write(at, clusterThermostat, attrHeating, spec.Int16(2501)); status != im.StatusConstraintError {
+		t.Errorf("a setpoint above the absolute limit: %v", status)
+	}
+	h.sent()
+	if status := h.write(at, clusterThermostat, attrHeating, spec.Int16(2237)); status != im.StatusSuccess {
+		t.Fatalf("write: %v", status)
+	}
+	h.sent(occupied + "29552e-2 unit.kelvin")
+	accepted(h.refresh())
+	h.expect(at, clusterThermostat, map[uint32]any{attrHeating: int64(2250)})
+
+	// A zone that appears with such a limit is mounted.
+	accepted(h.change(func(h *house) {
+		h.zone("zone-b")
+		h.set("zone-b", minimum, celsius(400))
+	}))
+	h.expect(h.endpoint("zone-b"), clusterThermostat, map[uint32]any{attrHeating: int64(2100), attrAbsMinHeat: int64(500), attrMaxHeat: int64(3000)})
+	unserved("zone-b", attrMinHeat)
+
+	// The limit is served again once the two agree.
+	accepted(h.change(func(h *house) { h.set("zone-a", absoluteMaximum, celsius(3500)) }))
+	h.expect(h.endpoint("zone-a"), clusterThermostat, map[uint32]any{attrAbsMaxHeat: int64(3500), attrMaxHeat: int64(2885), attrHeating: int64(2250)})
+}
+
 // TestTheOperationsOfAHotWaterCircuit covers its modes, its boost and its setpoint.
 func TestTheOperationsOfAHotWaterCircuit(t *testing.T) {
 	h := startHeating(t, func(h *house) { h.circuit("dhw-a") })
