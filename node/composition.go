@@ -13,6 +13,7 @@ import (
 	"thingfabric.dev/go-fabric/cluster/spec"
 	"thingfabric.dev/go-fabric/cluster/spec/groups"
 	"thingfabric.dev/go-fabric/cluster/spec/identify"
+	"thingfabric.dev/go-fabric/cluster/spec/pumpconfigurationandcontrol"
 	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
 	"thingfabric.dev/go-fabric/cluster/thermo"
 	"thingfabric.dev/go-fabric/contract"
@@ -55,6 +56,12 @@ type Mount struct {
 	// the end of a write do not mix. refreshes counts the refreshes applied.
 	setting   sync.Mutex
 	refreshes uint64
+}
+
+// observes reports whether the mount can carry out an operation and read what its
+// endpoint shows on a cut.
+func (m *Mount) observes() bool {
+	return m.ports != nil && m.ports.Input != nil && m.ports.Operations != nil && m.ports.Observe != nil
 }
 
 // markWritten records that a controller's write of a cluster was carried out:
@@ -267,6 +274,13 @@ func declarations(rows *partRows, initial map[Selector]Value) ([]device.Declarat
 			}
 			out = append(out, device.HostServer(srv))
 			continue
+		case pumpconfigurationandcontrol.ClusterID:
+			srv, err := newPump(rows.Features[id], byCluster[id])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, device.HostServer(srv))
+			continue
 		}
 		decl := spec.ClusterDeclaration{Cluster: id, Initial: byCluster[id]}
 		if rows.HasFeatures[id] {
@@ -299,7 +313,8 @@ var limitOf = map[uint32]uint32{
 // calibration of the temperature.
 type thermostatServer struct {
 	*thermo.ThermostatServer
-	hidden map[uint32]bool
+	repeated repeats
+	hidden   map[uint32]bool
 	// settling begins a write and returns what ends it; nil without command rows.
 	settling func() func()
 }
@@ -371,8 +386,15 @@ func (s *thermostatServer) MatterWriteChanged(ctx context.Context, id uint32, va
 	if s.settling != nil {
 		defer s.settling()()
 	}
-	return s.ThermostatServer.MatterWriteChanged(ctx, id, value)
+	changed := false
+	err := s.repeated.write(ctx, id, value, func(ctx context.Context) (err error) {
+		changed, err = s.ThermostatServer.MatterWriteChanged(ctx, id, value)
+		return err
+	})
+	return changed, err
 }
+
+func (s *thermostatServer) repeats() *repeats { return &s.repeated }
 
 // OnAttributeChange implements contract.AttributeChangeNotifier.
 func (s *thermostatServer) OnAttributeChange(report func(contract.Change)) func() {
@@ -381,4 +403,45 @@ func (s *thermostatServer) OnAttributeChange(report func(contract.Change)) func(
 			report(change)
 		}
 	})
+}
+
+// pumpServer is the SDK's generic server of Pump Configuration and Control, whose
+// operation mode a controller writes.
+type pumpServer struct {
+	*spec.Server
+	repeated repeats
+}
+
+func newPump(features uint32, initial map[uint32]any) (*pumpServer, error) {
+	server, err := spec.NewServer(pumpconfigurationandcontrol.Definition, spec.Options{
+		Features: features, Attributes: slices.Sorted(maps.Keys(initial)),
+	}, spec.ServerConfig{Initial: initial})
+	if err != nil {
+		return nil, fmt.Errorf("pump configuration and control: %w", err)
+	}
+	return &pumpServer{Server: server}, nil
+}
+
+func (s *pumpServer) repeats() *repeats { return &s.repeated }
+
+// MatterWrite implements contract.ClusterServer.
+func (s *pumpServer) MatterWrite(ctx context.Context, id uint32, value any) error {
+	_, err := s.MatterWriteCommit(ctx, id, value)
+	return err
+}
+
+// MatterWriteChanged is MatterWrite that reports whether an attribute changed.
+func (s *pumpServer) MatterWriteChanged(ctx context.Context, id uint32, value any) (bool, error) {
+	changed, err := s.MatterWriteCommit(ctx, id, value)
+	return len(changed) > 0, err
+}
+
+// MatterWriteCommit is MatterWrite that names the attributes that changed.
+func (s *pumpServer) MatterWriteCommit(ctx context.Context, id uint32, value any) ([]uint32, error) {
+	var changed []uint32
+	err := s.repeated.write(ctx, id, value, func(ctx context.Context) (err error) {
+		changed, err = s.Server.MatterWriteCommit(ctx, id, value)
+		return err
+	})
+	return changed, err
 }

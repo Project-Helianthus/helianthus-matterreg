@@ -95,6 +95,21 @@ type ask struct {
 	seen     Observed
 }
 
+// shown reports whether the endpoint shows the asked value for an attribute of the
+// row's cluster.
+func (a ask) shown(attribute uint32) bool {
+	served, ok := a.seen.Value(a.row.PartKey, a.row.ClusterID, attribute)
+	if !ok {
+		return false
+	}
+	present, err := integerOf(served)
+	if err != nil {
+		return false
+	}
+	wanted, err := integerOf(a.value)
+	return err == nil && wanted == present
+}
+
 // rule turns a Matter value into arguments. A rule that reads what the endpoint
 // shows is observed.
 type rule struct {

@@ -59,11 +59,20 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 	if !ok {
 		return fmt.Errorf("%w: %T", ErrNoVeto, srv)
 	}
+	write := func(row composition.CommandRow, err error) error {
+		if err == nil {
+			mount.markWritten(row.PartKey, row.ClusterID)
+		}
+		return err
+	}
 	begin := func() {}
 	if len(rows) > 0 {
 		begin = mount.settleWrites(srv, Selector{PartRole: rows[0].PartKey, ClusterID: rows[0].ClusterID})
 	}
 	veto.SetBeforeWrite(func(ctx context.Context, attrID uint32, value any) error {
+		if asked, ok := ctx.Value(vetoed{}).(*bool); ok {
+			*asked = true
+		}
 		if srv.MatterClusterID() == thermostat.ClusterID && attrID == thermostat.AttrControlSequenceOfOperation {
 			// The server takes a write of any valid value and keeps its own.
 			return nil
@@ -73,12 +82,17 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 			return ErrUnmapped
 		}
 		begin()
-		if err := dispatcher.Write(ctx, row, value); err != nil {
-			return err
-		}
-		mount.markWritten(row.PartKey, row.ClusterID)
-		return nil
+		return write(row, dispatcher.Write(ctx, row, value))
 	})
+	if server, ok := srv.(interface{ repeats() *repeats }); ok && mount.observes() {
+		server.repeats().dispatch = func(ctx context.Context, attrID uint32, value any) error {
+			row, ok := byID[attrID]
+			if !ok {
+				return nil
+			}
+			return write(row, dispatcher.Change(ctx, row, attrID, value))
+		}
+	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -89,7 +103,9 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 	for _, row := range rows {
 		handler := func(ctx context.Context, fields any) (any, error) { return nil, dispatcher.Invoke(ctx, row, fields) }
 		if row.ClusterID == waterheatermode.ClusterID && row.ElementID == waterheatermode.CmdChangeToMode {
-			handler = changeToMode(srv, handler)
+			handler = changeToMode(func(ctx context.Context, fields any) error {
+				return dispatcher.Change(ctx, row, waterheatermode.AttrCurrentMode, fields)
+			})
 		}
 		if err := registrar.Handle(row.ElementID, handler); err != nil && !errors.Is(err, spec.ErrNotAccepted) {
 			return err
@@ -98,17 +114,35 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 	return nil
 }
 
-// changeToMode answers ChangeToMode with its response. A request for the present
-// mode is a success without an operation.
-func changeToMode(srv contract.ClusterServer, change spec.CommandHandler) spec.CommandHandler {
+// vetoed is the context key of the mark a write veto sets when it runs.
+type vetoed struct{}
+
+// repeats dispatches the writes the SDK's servers answer without their veto: those
+// of the value a server holds. After a confirmed operation the server holds the
+// value from before it until the next refresh, or the value written instead of the
+// value read back, so the cut decides whether the value is the present one.
+// dispatch is nil without the ports of the mount.
+type repeats struct {
+	dispatch func(ctx context.Context, attrID uint32, value any) error
+}
+
+// write runs a server's write and dispatches the value if the veto did not run.
+func (r *repeats) write(ctx context.Context, attrID uint32, value any, store func(context.Context) error) error {
+	if r.dispatch == nil {
+		return store(ctx)
+	}
+	asked := false
+	if err := store(context.WithValue(ctx, vetoed{}, &asked)); err != nil || asked {
+		return err
+	}
+	return r.dispatch(ctx, attrID, value)
+}
+
+// changeToMode answers ChangeToMode with its response. A request for the mode the
+// cut holds is a success without an operation.
+func changeToMode(change func(ctx context.Context, fields any) error) spec.CommandHandler {
 	return func(ctx context.Context, fields any) (any, error) {
-		request, ok := spec.RequestOf[waterheatermode.ChangeToModeRequest](fields)
-		if current, held := srv.MatterRead(waterheatermode.AttrCurrentMode); ok && held {
-			if n, isNumber := number(current); isNumber && n == int64(request.NewMode) {
-				return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusSuccess}, nil
-			}
-		}
-		_, err := change(ctx, fields)
+		err := change(ctx, fields)
 		switch {
 		case err == nil:
 			return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusSuccess}, nil

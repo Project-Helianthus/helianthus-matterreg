@@ -1208,6 +1208,102 @@ func TestTheOperationsOfAHotWaterCircuit(t *testing.T) {
 	h.expect(at, clusterThermostat, map[uint32]any{attrAbsMinHeat: int64(-5000), attrAbsMaxHeat: int64(15000)})
 }
 
+// TestAFollowUpBeforeTheNextRefreshIsDispatched sends a second request while the
+// endpoint still serves the values from before the first one. The cut, not the
+// served value, says whether a request asks for the present value.
+func TestAFollowUpBeforeTheNextRefreshIsDispatched(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.zone("zone-a"); h.circuit("dhw-a"); h.pump("pump-a") })
+	zone, circuit, pump := h.endpoint("zone-a"), h.endpoint("dhw-a"), h.endpoint("pump-a")
+	const (
+		dhwMode   = "thermal.operation.set_dhw_mode thermal.mode.dhw="
+		maximum   = "thermal.operation.set_maximum_heating_setpoint thermal.limit.maximum_heating_setpoint="
+		operation = "thermal.operation.set_pump_operation_mode thermal.mode.pump_operation="
+		pumpMode  = "thermal.mode.pump_operation"
+	)
+	change := func(mode uint8) func() im.StatusCode {
+		return func() im.StatusCode {
+			result, err := fabrictest.Invoke(h.ctx, h.pair, client.CommandAt(circuit, clusterMode, 0), waterheatermode.ChangeToModeRequest{NewMode: mode})
+			var response waterheatermode.ChangeToModeResponse
+			if err == nil {
+				err = response.DecodeTLV(result.Fields)
+			}
+			if err != nil || response.Status != waterheatermode.ModeChangeStatusSuccess {
+				t.Errorf("change to mode %d: %+v %v", mode, response, err)
+			}
+			return im.StatusSuccess
+		}
+	}
+	write := func(at uint16, cluster, attribute uint32, value spec.Encodable) func() im.StatusCode {
+		return func() im.StatusCode { return h.write(at, cluster, attribute, value) }
+	}
+	raise := func() im.StatusCode {
+		return h.invoke(zone, clusterThermostat, 0, thermostat.SetpointRaiseLowerRequest{Mode: thermostat.SetpointRaiseLowerModeHeat, Amount: 5})
+	}
+	for _, step := range []struct {
+		name          string
+		first, second func() im.StatusCode
+		sent          []string
+		at            uint16
+		cluster       uint32
+		reads         map[uint32]any
+	}{
+		{"a mode and back", change(3), change(2), []string{dhwMode + "on", dhwMode + "eco"}, circuit, clusterMode, map[uint32]any{1: uint64(2)}},
+		{"off by the mode, on by the system mode", change(0), write(circuit, clusterThermostat, attrSystemMode, spec.Uint8(4)),
+			[]string{dhwMode + "off", dhwMode + "auto"}, circuit, clusterThermostat, map[uint32]any{attrSystemMode: uint64(4)}},
+		{"off by the system mode, on by the mode", write(circuit, clusterThermostat, attrSystemMode, spec.Uint8(0)), change(1),
+			[]string{dhwMode + "off", dhwMode + "auto"}, circuit, clusterMode, map[uint32]any{1: uint64(1)}},
+		{"the same mode twice", change(3), change(3), []string{dhwMode + "on"}, circuit, clusterMode, map[uint32]any{1: uint64(3)}},
+		{"a raised setpoint and back", raise, write(zone, clusterThermostat, attrHeating, spec.Int16(2100)),
+			[]string{occupied + "29465e-2 unit.kelvin", occupied + "29415e-2 unit.kelvin"}, zone, clusterThermostat, map[uint32]any{attrHeating: int64(2100)}},
+		{"a setpoint the server moved with a limit", write(zone, clusterThermostat, attrMaxHeat, spec.Int16(2000)), write(zone, clusterThermostat, attrHeating, spec.Int16(2000)),
+			[]string{maximum + "29315e-2 unit.kelvin", occupied + "29315e-2 unit.kelvin"}, zone, clusterThermostat, map[uint32]any{attrHeating: int64(2000), attrMaxHeat: int64(2000)}},
+		{"the present setpoint", write(zone, clusterThermostat, attrHeating, spec.Int16(2000)), write(zone, clusterThermostat, attrMaxHeat, spec.Int16(2000)),
+			[]string{}, zone, clusterThermostat, map[uint32]any{attrHeating: int64(2000)}},
+	} {
+		if first, second := step.first(), step.second(); first != im.StatusSuccess || second != im.StatusSuccess {
+			t.Errorf("%s: %v, %v", step.name, first, second)
+		}
+		if got := h.taken(); !slices.Equal(got, step.sent) {
+			t.Errorf("%s: operations %q, want %q", step.name, got, step.sent)
+		}
+		h.refresh()
+		h.expect(step.at, step.cluster, step.reads)
+	}
+
+	// The device answers minimum with maximum, so minimum is not the present mode.
+	h.readback = func(element string, wished semreg.Value) semreg.Value {
+		if element == pumpMode {
+			return *symbolOf(pumpMode, "maximum")
+		}
+		return wished
+	}
+	for range 2 {
+		if status := h.write(pump, clusterPump, 0x20, spec.Uint8(1)); status != im.StatusSuccess {
+			t.Errorf("pump mode: %v", status)
+		}
+	}
+	h.sent(operation+"minimum", operation+"minimum")
+	h.refresh()
+	h.expect(pump, clusterPump, map[uint32]any{0x20: uint64(2)})
+	if status := h.write(pump, clusterPump, 0x20, spec.Uint8(2)); status != im.StatusSuccess {
+		t.Errorf("the present pump mode: %v", status)
+	}
+	h.sent()
+
+	// A follow-up the device does not confirm is not a success.
+	h.change(func(h *house) { h.set("zone-a", "thermal.limit.maximum_heating_setpoint", celsius(3000)) })
+	if status := raise(); status != im.StatusSuccess {
+		t.Fatalf("raise: %v", status)
+	}
+	h.status = command.StatusFailed
+	if status := h.write(zone, clusterThermostat, attrHeating, spec.Int16(2000)); status != im.StatusFailure {
+		t.Errorf("an unconfirmed follow-up: %v", status)
+	}
+	h.sent(occupied+"29365e-2 unit.kelvin", occupied+"29315e-2 unit.kelvin")
+	h.refresh()
+	h.expect(zone, clusterThermostat, map[uint32]any{attrHeating: int64(2050)})
+}
+
 // TestTheOperationsOfAPump covers its switch, its operation mode and the
 // features that follow what it publishes.
 func TestTheOperationsOfAPump(t *testing.T) {

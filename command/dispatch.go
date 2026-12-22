@@ -66,15 +66,23 @@ func NewObserving(node driver.NodeRef, input driver.SemanticInput, ops driver.Sc
 
 // Write dispatches the write of value to the attribute the row maps.
 func (d *Dispatcher) Write(ctx context.Context, row composition.CommandRow, value any) error {
-	return d.dispatch(ctx, row, value)
+	return d.dispatch(ctx, row, value, nil)
 }
 
 // Invoke dispatches the request command the row maps with its decoded fields.
 func (d *Dispatcher) Invoke(ctx context.Context, row composition.CommandRow, fields any) error {
-	return d.dispatch(ctx, row, fields)
+	return d.dispatch(ctx, row, fields, nil)
 }
 
-func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, value any) error {
+// Change dispatches the write or the request command the row maps, unless the
+// endpoint shows the value for the attribute of the row's cluster on the captured
+// cut. It then succeeds without an operation. The value an endpoint serves can be
+// older than a confirmed operation and does not decide this.
+func (d *Dispatcher) Change(ctx context.Context, row composition.CommandRow, attribute uint32, value any) error {
+	return d.dispatch(ctx, row, value, &attribute)
+}
+
+func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, value any, unlessShown *uint32) error {
 	if d == nil || d.input == nil || d.ops == nil {
 		return ErrNoPorts
 	}
@@ -94,8 +102,16 @@ func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, v
 	if err != nil {
 		return fmt.Errorf("command: capture: %w", err)
 	}
+	if rule.observed || unlessShown != nil {
+		if asked.seen, err = d.look(ctx, cut); err != nil {
+			return err
+		}
+	}
+	if unlessShown != nil && asked.shown(*unlessShown) {
+		return nil
+	}
 	if rule.observed {
-		if arguments, err = d.observedArguments(ctx, cut, rule, &asked); err != nil {
+		if arguments, err = observedArguments(rule, &asked); err != nil {
 			return err
 		}
 	}
@@ -107,10 +123,8 @@ func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, v
 	return d.send(ctx, request)
 }
 
-// observedArguments reads the endpoint on the captured cut and turns the value
-// into arguments. Where the resource does not publish the fact the row sets, the
-// row's fallback operation takes its place.
-func (d *Dispatcher) observedArguments(ctx context.Context, cut driver.SemanticCut, rule rule, asked *ask) ([]semreg.TypedField, error) {
+// look reads the endpoint on the captured cut.
+func (d *Dispatcher) look(ctx context.Context, cut driver.SemanticCut) (Observed, error) {
 	if d.observe == nil {
 		return nil, ErrNoPorts
 	}
@@ -118,8 +132,13 @@ func (d *Dispatcher) observedArguments(ctx context.Context, cut driver.SemanticC
 	if err != nil {
 		return nil, fmt.Errorf("command: %w", err)
 	}
-	asked.seen = seen
-	if fallback := asked.row.Fallback; fallback != nil && !seen.Published(asked.row.Argument) {
+	return seen, nil
+}
+
+// observedArguments turns the value into arguments. Where the resource does not
+// publish the fact the row sets, the row's fallback operation takes its place.
+func observedArguments(rule rule, asked *ask) ([]semreg.TypedField, error) {
+	if fallback := asked.row.Fallback; fallback != nil && !asked.seen.Published(asked.row.Argument) {
 		asked.row.Operation, asked.row.Capability, asked.argument = fallback.Operation, fallback.Capability, fallback.Argument
 	}
 	return rule.arguments(*asked)

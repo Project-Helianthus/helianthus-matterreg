@@ -817,3 +817,33 @@ func TestTheEndpointIsReadOnTheCapturedCut(t *testing.T) {
 		})
 	}
 }
+
+// Change sends nothing for the value the captured cut shows, and sends every other
+// value. Mutations caught: a value taken as shown because another part or
+// attribute has it, or because the endpoint shows none.
+func TestAChangeToTheShownValueSendsNothing(t *testing.T) {
+	r := setpointRow(command.InverseSetpoint, "")
+	r.Operation, r.Capability = operationID, capabilityID
+	const setpoint, maximum = uint32(thermostat.AttrOccupiedHeatingSetpoint), uint32(thermostat.AttrMaxHeatSetpointLimit)
+	for name, tc := range map[string]struct {
+		attribute uint32
+		value     any
+		observe   command.Observe
+		calls     int
+		err       error
+	}{
+		"shown":                {setpoint, int16(2100), thermostatOf("", 2100, 500, 3500).on, 0, nil},
+		"another value":        {setpoint, int16(2150), thermostatOf("", 2100, 500, 3500).on, 1, nil},
+		"another attribute":    {maximum, int16(2100), thermostatOf("", 2100, 500, 3500, 700, 3000).on, 1, nil},
+		"an attribute not had": {maximum, int16(2100), thermostatOf("", 2100, 500, 3500).on, 1, nil},
+		"no reader":            {setpoint, int16(2100), nil, 0, command.ErrNoPorts},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := &ops{result: confirmed()}
+			err := command.NewObserving(node, &input{cut: cut()}, o, tc.observe).Change(context.Background(), r, tc.attribute, tc.value)
+			if !errors.Is(err, tc.err) || len(o.calls) != tc.calls {
+				t.Fatalf("%v, %d calls, want %v, %d calls", err, len(o.calls), tc.err, tc.calls)
+			}
+		})
+	}
+}
