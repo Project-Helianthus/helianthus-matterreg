@@ -123,7 +123,7 @@ func confirmed() driver.OperationResult {
 
 func TestConfirmedWriteSucceedsAndFillsTheRequestFromTheCut(t *testing.T) {
 	o := &ops{result: confirmed()}
-	if err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), row, int16(2100)); err != nil {
+	if err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), row, int16(2100)); err != nil {
 		t.Fatal(err)
 	}
 	if len(o.calls) != 1 || !o.calls[0].bound {
@@ -182,7 +182,7 @@ func TestEachFieldOfTheRouteIdentityIsRequired(t *testing.T) {
 			c := cut()
 			tc.edit(&c)
 			o := &ops{result: confirmed()}
-			err := command.New(node, &input{cut: c}, o, nil).Write(context.Background(), row, int16(2100))
+			err := command.New(node, &input{cut: c}, o).Write(context.Background(), row, int16(2100))
 			if !errors.Is(err, command.ErrNoRoute) {
 				t.Fatalf("%s: %v", tc.field, err)
 			}
@@ -202,7 +202,7 @@ func TestRowFieldsOfOperationAndCapabilityAreRequired(t *testing.T) {
 			r := row
 			edit(&r)
 			o := &ops{result: confirmed()}
-			if err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), r, int16(2100)); !errors.Is(err, command.ErrNoRoute) || len(o.calls) != 0 {
+			if err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), r, int16(2100)); !errors.Is(err, command.ErrNoRoute) || len(o.calls) != 0 {
 				t.Fatalf("%v, %d calls", err, len(o.calls))
 			}
 		})
@@ -212,13 +212,13 @@ func TestRowFieldsOfOperationAndCapabilityAreRequired(t *testing.T) {
 func TestOnlyReadbackConfirmedIsSuccess(t *testing.T) {
 	for _, status := range []driver.OperationStatus{command.StatusAccepted, command.StatusProtocolAck, command.StatusFailed, command.StatusUnknown, "UNAVAILABLE", ""} {
 		o := &ops{result: driver.OperationResult{Status: status}}
-		err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), row, int16(2100))
+		err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), row, int16(2100))
 		if !errors.Is(err, command.ErrNotConfirmed) {
 			t.Fatalf("status %q: %v", status, err)
 		}
 	}
 	o := &ops{result: confirmed(), err: errors.New("router failure")}
-	if err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), row, int16(2100)); err == nil {
+	if err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), row, int16(2100)); err == nil {
 		t.Fatal("an error from the call was success")
 	}
 }
@@ -227,7 +227,7 @@ func TestAbsoluteDeadlineUsesTheFiniteEntryWithTheRemainingBudget(t *testing.T) 
 	for _, budget := range []time.Duration{20 * time.Millisecond, 72 * time.Hour} {
 		o := &ops{result: confirmed()}
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
-		err := command.New(node, &input{cut: cut()}, o, nil).Write(ctx, row, int16(2100))
+		err := command.New(node, &input{cut: cut()}, o).Write(ctx, row, int16(2100))
 		cancel()
 		if err != nil {
 			t.Fatal(err)
@@ -246,7 +246,7 @@ func TestExpiredDeadlineIsPassedUnchangedToTheFiniteEntry(t *testing.T) {
 	o := &ops{result: driver.OperationResult{Status: command.StatusFailed}}
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	if err := command.New(node, &input{cut: cut()}, o, nil).Write(ctx, row, int16(2100)); err == nil {
+	if err := command.New(node, &input{cut: cut()}, o).Write(ctx, row, int16(2100)); err == nil {
 		t.Fatal("a refused call was success")
 	}
 	if len(o.calls) != 1 || o.calls[0].bound || o.calls[0].request.Timeout > 0 {
@@ -258,7 +258,7 @@ func TestCallBoundChildIsCancelledOnReturnAndFollowsTheCallback(t *testing.T) {
 	var seen context.Context
 	o := &ops{result: confirmed()}
 	probe := &probeOps{ops: o, seen: &seen}
-	if err := command.New(node, &input{cut: cut()}, probe, nil).Write(context.Background(), row, int16(2100)); err != nil {
+	if err := command.New(node, &input{cut: cut()}, probe).Write(context.Background(), row, int16(2100)); err != nil {
 		t.Fatal(err)
 	}
 	if seen.Err() == nil {
@@ -267,7 +267,7 @@ func TestCallBoundChildIsCancelledOnReturnAndFollowsTheCallback(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
 	in := &input{cut: cut(), after: cancel}
 	o = &ops{result: driver.OperationResult{Status: command.StatusFailed}}
-	err := command.New(node, in, o, nil).Write(parent, row, int16(2100))
+	err := command.New(node, in, o).Write(parent, row, int16(2100))
 	if err == nil || len(o.calls) != 1 || !errors.Is(o.calls[0].ctxErr, context.Canceled) {
 		t.Fatalf("cancellation before the call: err %v calls %+v", err, o.calls)
 	}
@@ -275,7 +275,7 @@ func TestCallBoundChildIsCancelledOnReturnAndFollowsTheCallback(t *testing.T) {
 
 func TestCancellationAfterAPossibleSendIsNotSuccessAndIsNotReplayed(t *testing.T) {
 	o := &ops{result: driver.OperationResult{Status: command.StatusUnknown}, err: context.Canceled}
-	err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), row, int16(2100))
+	err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), row, int16(2100))
 	if err == nil {
 		t.Fatalf("err %v", err)
 	}
@@ -296,10 +296,10 @@ func (p *probeOps) InvokeCallBound(ctx context.Context, r driver.OperationReques
 
 func TestNothingIsCalledWithoutPortsOrInverseOrValue(t *testing.T) {
 	o := &ops{result: confirmed()}
-	if err := command.New(node, nil, o, nil).Write(context.Background(), row, int16(1)); !errors.Is(err, command.ErrNoPorts) {
+	if err := command.New(node, nil, o).Write(context.Background(), row, int16(1)); !errors.Is(err, command.ErrNoPorts) {
 		t.Fatal(err)
 	}
-	if err := command.New(node, &input{cut: cut()}, nil, nil).Write(context.Background(), row, int16(1)); !errors.Is(err, command.ErrNoPorts) {
+	if err := command.New(node, &input{cut: cut()}, nil).Write(context.Background(), row, int16(1)); !errors.Is(err, command.ErrNoPorts) {
 		t.Fatal(err)
 	}
 	var none *command.Dispatcher
@@ -308,11 +308,11 @@ func TestNothingIsCalledWithoutPortsOrInverseOrValue(t *testing.T) {
 	}
 	unknown := row
 	unknown.InverseEncoder = "no_such_inverse"
-	if err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), unknown, int16(1)); !errors.Is(err, command.ErrNoInverse) {
+	if err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), unknown, int16(1)); !errors.Is(err, command.ErrNoInverse) {
 		t.Fatal(err)
 	}
 	for _, value := range []any{nil, "text", struct{ A, B int8 }{1, 2}, struct{}{}, (*int16)(nil), uint64(1 << 63)} {
-		if err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), row, value); err == nil {
+		if err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), row, value); err == nil {
 			t.Fatalf("value %#v was dispatched", value)
 		}
 	}
@@ -337,7 +337,7 @@ func TestInversesAreExactDecimals(t *testing.T) {
 		o := &ops{result: confirmed()}
 		r := row
 		r.InverseEncoder = tc.inverse
-		if err := command.New(node, &input{cut: cut()}, o, nil).Write(context.Background(), r, tc.value); err != nil {
+		if err := command.New(node, &input{cut: cut()}, o).Write(context.Background(), r, tc.value); err != nil {
 			t.Fatal(err)
 		}
 		argument := o.calls[0].request.Arguments[0]
@@ -355,7 +355,7 @@ func TestInversesAreExactDecimals(t *testing.T) {
 func TestAMountWithoutABridgeMatchesTheRouteByResourceID(t *testing.T) {
 	bare := driver.NodeRef{ID: node.ID}
 	o := &ops{result: confirmed()}
-	if err := command.New(bare, &input{cut: cut()}, o, nil).Write(context.Background(), row, int16(2100)); err != nil {
+	if err := command.New(bare, &input{cut: cut()}, o).Write(context.Background(), row, int16(2100)); err != nil {
 		t.Fatal(err)
 	}
 	if len(o.calls) != 1 {
@@ -366,13 +366,13 @@ func TestAMountWithoutABridgeMatchesTheRouteByResourceID(t *testing.T) {
 	other.For.Subject.Bridge = "bridge.other"
 	twice.SettingRoutes = append(twice.SettingRoutes, other)
 	o = &ops{result: confirmed()}
-	if err := command.New(bare, &input{cut: twice}, o, nil).Write(context.Background(), row, int16(2100)); !errors.Is(err, command.ErrNoRoute) || len(o.calls) != 0 {
+	if err := command.New(bare, &input{cut: twice}, o).Write(context.Background(), row, int16(2100)); !errors.Is(err, command.ErrNoRoute) || len(o.calls) != 0 {
 		t.Fatalf("%v, %d calls", err, len(o.calls))
 	}
 	elsewhere := cut()
 	elsewhere.SettingRoutes[0].For.Subject.ID = "zone-b"
 	o = &ops{result: confirmed()}
-	if err := command.New(bare, &input{cut: elsewhere}, o, nil).Write(context.Background(), row, int16(2100)); !errors.Is(err, command.ErrNoRoute) || len(o.calls) != 0 {
+	if err := command.New(bare, &input{cut: elsewhere}, o).Write(context.Background(), row, int16(2100)); !errors.Is(err, command.ErrNoRoute) || len(o.calls) != 0 {
 		t.Fatalf("%v, %d calls", err, len(o.calls))
 	}
 }
@@ -474,7 +474,7 @@ func runRules(t *testing.T, cases []ruleCase) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.row.Operation, tc.row.Capability = operationID, capabilityID
 			o := &ops{result: confirmed()}
-			err := command.New(node, &input{cut: cut()}, o, tc.seen.on).Write(context.Background(), tc.row, tc.value)
+			err := command.NewObserving(node, &input{cut: cut()}, o, tc.seen.on).Write(context.Background(), tc.row, tc.value)
 			if tc.want != "" {
 				if err != nil || len(o.calls) != 1 {
 					t.Fatalf("%v, %d calls", err, len(o.calls))
@@ -770,7 +770,7 @@ func TestTheFallbackIsUsedWhereTheFactIsNotPublished(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := &ops{result: confirmed()}
-			if err := command.New(node, &input{cut: both}, o, tc.seen.on).Write(context.Background(), r, int16(2150)); err != nil {
+			if err := command.NewObserving(node, &input{cut: both}, o, tc.seen.on).Write(context.Background(), r, int16(2150)); err != nil {
 				t.Fatal(err)
 			}
 			got := o.calls[0].request
@@ -794,8 +794,12 @@ func TestTheEndpointIsReadOnTheCapturedCut(t *testing.T) {
 		read = ref
 		return thermostatOf("", 2100, 500, 3500), nil
 	}
-	if err := command.New(node, &input{cut: captured}, o, observe).Write(context.Background(), r, int16(2150)); err != nil || read.CutID != captured.Ref.CutID {
+	if err := command.NewObserving(node, &input{cut: captured}, o, observe).Write(context.Background(), r, int16(2150)); err != nil || read.CutID != captured.Ref.CutID {
 		t.Fatalf("%v, read %+v", err, read)
+	}
+	unread := &ops{result: confirmed()}
+	if err := command.New(node, &input{cut: captured}, unread).Write(context.Background(), r, int16(2150)); !errors.Is(err, command.ErrNoPorts) || len(unread.calls) != 0 {
+		t.Fatalf("without a reader: %v, %d calls", err, len(unread.calls))
 	}
 	failure := errors.New("the lens cannot be read")
 	for name, tc := range map[string]struct {
@@ -807,7 +811,7 @@ func TestTheEndpointIsReadOnTheCapturedCut(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := &ops{result: confirmed()}
-			if err := command.New(node, &input{cut: captured}, o, tc.observe).Write(context.Background(), r, int16(2150)); !errors.Is(err, tc.want) || len(o.calls) != 0 {
+			if err := command.NewObserving(node, &input{cut: captured}, o, tc.observe).Write(context.Background(), r, int16(2150)); !errors.Is(err, tc.want) || len(o.calls) != 0 {
 				t.Fatalf("%v, %d calls", err, len(o.calls))
 			}
 		})

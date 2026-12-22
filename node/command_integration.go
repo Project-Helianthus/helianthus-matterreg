@@ -49,7 +49,7 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 				return ports.Observe(ctx, cut, mount)
 			}
 		}
-		dispatcher = command.New(ref, ports.Input, ports.Operations, observe)
+		dispatcher = command.NewObserving(ref, ports.Input, ports.Operations, observe)
 	}
 	byID := make(map[uint32]composition.CommandRow, len(rows))
 	for _, row := range rows {

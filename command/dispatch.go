@@ -50,10 +50,18 @@ type Dispatcher struct {
 }
 
 // New returns the dispatcher of the resource node. A nil input or operations
-// dispatches nothing. Without observe a row whose argument depends on what the
-// endpoint shows dispatches nothing.
-func New(node driver.NodeRef, input driver.SemanticInput, ops driver.ScopedOperations, observe Observe) *Dispatcher {
-	return &Dispatcher{node: node, input: input, ops: ops, observe: observe}
+// dispatches nothing. A row whose argument depends on what the endpoint shows
+// dispatches nothing; NewObserving serves such rows.
+func New(node driver.NodeRef, input driver.SemanticInput, ops driver.ScopedOperations) *Dispatcher {
+	return &Dispatcher{node: node, input: input, ops: ops}
+}
+
+// NewObserving returns the dispatcher of New that reads with observe what the
+// endpoint shows, for the rows whose argument depends on it.
+func NewObserving(node driver.NodeRef, input driver.SemanticInput, ops driver.ScopedOperations, observe Observe) *Dispatcher {
+	d := New(node, input, ops)
+	d.observe = observe
+	return d
 }
 
 // Write dispatches the write of value to the attribute the row maps.
