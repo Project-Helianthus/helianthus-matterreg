@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sort"
 
@@ -104,11 +105,46 @@ func (b *Bridge) applyCut(ctx context.Context, input driver.SemanticInput, cut d
 	if err := cut.Validate(); err != nil {
 		return Report{}, err
 	}
-	lens, err := readLens(ctx, input, cut.Ref, b.cfg.Lens)
+	resources, err := b.readResources(ctx, input, cut.Ref)
 	if err != nil {
 		return Report{}, err
 	}
-	return b.Apply(ctx, b.resourcesOf(lens))
+	return b.Apply(ctx, resources)
+}
+
+// readResources reads the live resources of one cut. The configured lens says
+// which resources there are and how they are contained. The further lenses are
+// read from the same cut and add facts and relations, joined by the identity of
+// the resource.
+func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef) ([]Resource, error) {
+	lens, err := readLens(ctx, input, ref, b.cfg.Lens)
+	if err != nil {
+		return nil, err
+	}
+	var joined graph.LensResult
+	for _, request := range b.cfg.Join {
+		further, err := readLens(ctx, input, ref, request)
+		if err != nil {
+			return nil, err
+		}
+		joined.Relations = append(joined.Relations, further.Relations...)
+		joined.Facts = append(joined.Facts, further.Facts...)
+	}
+	return b.resourcesOf(lens, joined), nil
+}
+
+// joinFacts adds the facts of the further lenses to those of the first one. Two
+// lenses that carry one plane both hold its facts, so a fact is kept once.
+func joinFacts(first, further []graph.LensFact) []graph.LensFact {
+	out := slices.Clip(first)
+	for _, fact := range further {
+		if !slices.ContainsFunc(out, func(known graph.LensFact) bool {
+			return known.Subject == fact.Subject && known.AssetID == fact.AssetID && reflect.DeepEqual(known.Key, fact.Key)
+		}) {
+			out = append(out, fact)
+		}
+	}
+	return out
 }
 
 func readLens(ctx context.Context, input driver.SemanticInput, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
@@ -142,7 +178,7 @@ func readLens(ctx context.Context, input driver.SemanticInput, ref graph.CutRef,
 // of its facts that a row names goes to the nearest resource that contains it
 // and has a profile, through the published relations; its other facts stay with
 // it.
-func (b *Bridge) resourcesOf(lens graph.LensResult) []Resource {
+func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 	kinds := map[string]string{}
 	for _, reached := range lens.Resources {
 		kinds[string(reached.Resource.ResourceID)] = string(reached.Resource.Kind)
@@ -161,7 +197,11 @@ func (b *Bridge) resourcesOf(lens graph.LensResult) []Resource {
 	containers := containersOf(lens.Relations)
 	own, contained := map[string][]graph.LensFact{}, map[string][]graph.LensFact{}
 	members := map[string][]string{}
-	for _, fact := range lens.Facts {
+	all := graph.LensResult{
+		Relations: slices.Concat(lens.Relations, joined.Relations),
+		Facts:     joinFacts(lens.Facts, joined.Facts),
+	}
+	for _, fact := range all.Facts {
 		subject := string(fact.Subject)
 		if _, ok := b.profiles[kinds[subject]]; !ok {
 			whole, path := b.containerOf(subject, kinds, containers)
@@ -192,7 +232,8 @@ func (b *Bridge) resourcesOf(lens graph.LensResult) []Resource {
 		sort.Strings(resource.Elements)
 		sort.Strings(resource.Contained)
 		if profile, ok := b.profiles[resource.Kind]; ok {
-			collectValues(&resource, profile, own[id], contained[id])
+			resource.facts = facts{own: own[id], contained: contained[id], zone: zonesOf(id, all)}
+			resource.facts.collect(&resource, profile)
 		}
 		out = append(out, resource)
 	}
@@ -273,7 +314,11 @@ func eachFact(profile composition.Profile, fn func(role string, row composition.
 
 func names(profile composition.Profile, key semreg.FactKey) bool {
 	found := false
-	eachFact(profile, func(_ string, row composition.AttributeRow) { found = found || rowKey(row, key) })
+	eachFact(profile, func(_ string, row composition.AttributeRow) {
+		fallback := row
+		fallback.Element = row.Fallback
+		found = found || (!row.Own && (rowKey(row, key) || rowKey(fallback, key)))
+	})
 	return found
 }
 
@@ -287,37 +332,51 @@ func RelationKey(definition, from, to string) string {
 	return definition + ":" + from + ">" + to
 }
 
-// collectValues reads the value of each row from the resource's own facts. Only
-// a row that none of them states is read from the facts of the resources it
-// contains. Several contained facts are never summed, and none of them stands
-// for the whole: the row then has no usable value, however many of them have one.
-func collectValues(resource *Resource, profile composition.Profile, own, contained []graph.LensFact) {
-	eachFact(profile, func(role string, row composition.AttributeRow) {
-		selector := Selector{PartRole: role, ClusterID: row.ClusterID, AttributeID: row.AttributeID, Field: row.Field}
-		facts := matching(row, own)
-		if len(facts) == 0 {
-			facts = matching(row, contained)
-			if len(facts) > 1 {
-				return
+// collect reads the value of each row from the resource's own facts. Only a row
+// that none of them states is read from the facts of the resources it contains.
+// Several contained facts are never summed, and none of them stands for the
+// whole: the row then has no usable value, however many of them have one.
+func (f facts) collect(resource *Resource, profile composition.Profile) {
+	byPart := map[string][]composition.AttributeRow{}
+	eachFact(profile, func(role string, row composition.AttributeRow) { byPart[role] = append(byPart[role], row) })
+	for role, rows := range byPart {
+		for _, records := range []bool{false, true} {
+			for _, row := range rows {
+				// The row of a record reads the value its record is selected by.
+				if row.Each == "" && (row.Record != nil) == records {
+					f.collectRow(resource, role, row)
+				}
 			}
 		}
-		if len(facts) == 0 {
-			resource.Absent[selector] = struct{}{}
-			return
-		}
-		value, ok := currentValue(facts)
-		if !ok {
-			return
-		}
-		encoded, err := encode(row, value)
-		if err != nil {
-			resource.ValueRefusals = append(resource.ValueRefusals, ValueRefusal{
-				ResourceID: resource.ID, Row: rowName(role, row), Element: row.Element, Reason: err.Error(),
-			})
-			return
-		}
-		resource.Values[selector] = Value{Value: encoded}
-	})
+		f.collectLists(resource, role, rows)
+	}
+	sort.Slice(resource.ValueRefusals, func(i, j int) bool { return resource.ValueRefusals[i].Row < resource.ValueRefusals[j].Row })
+}
+
+func (f facts) collectRow(resource *Resource, role string, row composition.AttributeRow) {
+	selector := selectorOf(role, row)
+	row = f.source(row)
+	found, usable := f.stating(row)
+	if row.Record != nil {
+		found = f.recordFacts(row, resource.Values, role)
+	}
+	if !usable {
+		return
+	}
+	if len(found) == 0 {
+		resource.Absent[selector] = struct{}{}
+		return
+	}
+	candidate, ok := currentCandidate(found)
+	if !ok {
+		return
+	}
+	encoded, err := f.encodeCandidate(row, candidate)
+	if err != nil {
+		resource.refuse(role, row, err)
+		return
+	}
+	resource.Values[selector] = Value{Value: encoded}
 }
 
 func matching(row composition.AttributeRow, facts []graph.LensFact) []graph.LensFact {
@@ -330,34 +389,39 @@ func matching(row composition.AttributeRow, facts []graph.LensFact) []graph.Lens
 	return out
 }
 
-// currentValue is the one usable value of the facts that state a row: an
+// currentCandidate is the one usable candidate of the facts that state a row: an
 // observed, qualified, promoted, good, available and fresh candidate that the
 // evaluation also reports fresh and available. No usable value, a conflict or
 // more than one candidate is unknown.
-func currentValue(facts []graph.LensFact) (semreg.Value, bool) {
-	var found []semreg.Value
+func currentCandidate(facts []graph.LensFact) (semreg.FactCandidate, bool) {
+	var found []semreg.FactCandidate
 	for _, fact := range facts {
 		if len(fact.Conflicts) != 0 {
-			return semreg.Value{}, false
+			return semreg.FactCandidate{}, false
 		}
 		for _, candidate := range fact.Candidates {
 			if candidate.Value != nil && usable(candidate) && evaluated(candidate.CandidateID, fact.Evaluation) {
-				found = append(found, *candidate.Value)
+				found = append(found, candidate)
 			}
 		}
 	}
 	if len(found) != 1 {
-		return semreg.Value{}, false
+		return semreg.FactCandidate{}, false
 	}
 	return found[0], true
 }
 
 func rowKey(row composition.AttributeRow, key semreg.FactKey) bool {
-	if string(key.FactID) != row.Element {
+	if row.Element == "" || string(key.FactID) != row.Element {
 		return false
 	}
 	if row.PackID != "" && (string(key.PackID) != row.PackID || string(key.PackVersion) != row.PackVersion) {
 		return false
+	}
+	for _, qualifier := range row.Qualifiers {
+		if value, ok := dimensionOf(key, qualifier.Dimension); !ok || value != qualifier.Value {
+			return false
+		}
 	}
 	if row.Dimension == "" {
 		return true

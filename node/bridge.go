@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"thingfabric.dev/go-fabric/cluster/spec"
+	descriptordef "thingfabric.dev/go-fabric/cluster/spec/descriptor"
+	"thingfabric.dev/go-fabric/device"
 	"thingfabric.dev/go-fabric/endpoint"
 	gfnode "thingfabric.dev/go-fabric/node"
 
@@ -77,6 +82,8 @@ type Resource struct {
 	Contained     []string
 	Absent        map[Selector]struct{}
 	ValueRefusals []ValueRefusal
+
+	facts facts
 }
 
 // PartReport is the report of one protocol part.
@@ -138,6 +145,7 @@ type entry struct {
 	resource Resource
 	shape    string
 	applied  map[Selector]any
+	numbered bool
 }
 
 // Bridge is one bridge node over a store directory.
@@ -251,6 +259,10 @@ func (b *Bridge) Numbers() map[string]uint16 {
 	b.mu.Lock()
 	n := b.node
 	b.mu.Unlock()
+	return numbersOf(n)
+}
+
+func numbersOf(n *gfnode.Node) map[string]uint16 {
 	out := map[string]uint16{}
 	if n == nil {
 		return out
@@ -337,14 +349,7 @@ func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error
 	}
 	decision := b.rule.Decide(live)
 	report := Report{Withheld: decision.Withheld}
-	admitted := map[string]map[string]struct{}{}
-	for _, published := range decision.Published {
-		set := map[string]struct{}{}
-		for _, element := range published.Elements {
-			set[element] = struct{}{}
-		}
-		admitted[published.ID] = set
-	}
+	admitted := admittedOf(decision)
 	plans := map[string]plan{}
 	ordered := append([]Resource(nil), resources...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
@@ -365,18 +370,43 @@ func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error
 		}
 		plans[r.ID] = p
 	}
+	numberEndpoints(plans)
 	agg := b.node.Aggregator()
 	if err := b.reconcile(ctx, agg, plans, &report); err != nil {
 		b.report = report
 		return report, err
 	}
 	b.updateValues(plans, &report)
+	b.updateNumbers(&report)
 	b.finish(&report)
 	b.report = report
 	return report, nil
 }
 
+// admittedOf returns the published elements of each published resource.
+func admittedOf(decision publication.Decision) map[string]map[string]struct{} {
+	admitted := map[string]map[string]struct{}{}
+	for _, published := range decision.Published {
+		set := map[string]struct{}{}
+		for _, element := range published.Elements {
+			set[element] = struct{}{}
+		}
+		admitted[published.ID] = set
+	}
+	return admitted
+}
+
 func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) (plan, *Refusal) {
+	var last map[Selector]any
+	if mounted, ok := b.mounted[r.ID]; ok && mounted.resource.Kind == r.Kind {
+		last = mounted.applied
+	}
+	return b.planFrom(r, admitted, last, report)
+}
+
+// planFrom plans the endpoint of one resource. last holds the values served
+// last, for the rows whose fact has no usable value now.
+func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Selector]any, report *Report) (plan, *Refusal) {
 	profile, ok := b.profiles[r.Kind]
 	if !ok {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "no composition profile for kind " + r.Kind}
@@ -385,6 +415,12 @@ func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) 
 		_, ok := admitted[element]
 		_, absent := r.Absent[selector]
 		return ok && !absent
+	}, func(selector Selector) (any, bool) {
+		if value, ok := r.Values[selector]; ok {
+			return value.Value, true
+		}
+		value, ok := last[selector]
+		return value, ok
 	})
 	if err != nil {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: err.Error()}
@@ -392,15 +428,100 @@ func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) 
 	if missing := missingOf(rows); len(missing) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows have neither a transformed element nor a declared value", Missing: missing}
 	}
-	var last map[Selector]any
-	if mounted, ok := b.mounted[r.ID]; ok && mounted.resource.Kind == r.Kind {
-		last = mounted.applied
-	}
 	values := map[Selector]any{}
 	if unknown := settle(rows, r, last, values, report); len(unknown) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
 	}
-	return plan{resource: r, rows: rows, values: values, shape: shapeOf(r.Kind, rows), commands: commandRows(profile)}, nil
+	if err := applyAllLimits(rows, values); err != nil {
+		return plan{}, &Refusal{ResourceID: r.ID, Reason: err.Error()}
+	}
+	return plan{resource: r, rows: rows, values: values, commands: commandRows(profile)}, nil
+}
+
+func applyAllLimits(rows *partRows, values map[Selector]any) error {
+	if err := applyLimits(rows, values); err != nil {
+		return err
+	}
+	for _, child := range rows.Children {
+		if err := applyAllLimits(child, values); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// numberEndpoints gives the endpoints of each device type that asks for it their
+// numbers, from 1 in the order of the resource identities, where there are two
+// or more. It then fixes the shape of every plan.
+func numberEndpoints(plans map[string]plan) {
+	byType := map[uint32][]string{}
+	for id, p := range plans {
+		if p.rows.HasOrdinal {
+			byType[p.rows.DeviceTypeID] = append(byType[p.rows.DeviceTypeID], id)
+		}
+	}
+	for _, ids := range byType {
+		if len(ids) < 2 {
+			continue
+		}
+		sort.Strings(ids)
+		for i, id := range ids {
+			rows := plans[id].rows
+			rows.Tags = []device.SemanticTag{{
+				MfgCode: spec.NullOf[uint16](), NamespaceId: descriptordef.Namespace(rows.TagNamespace), Tag: uint8(i + 1),
+			}}
+		}
+	}
+	for id, p := range plans {
+		p.shape = shapeOf(p.resource.Kind, p.rows)
+		plans[id] = p
+	}
+}
+
+// updateNumbers sets the attributes that list the endpoint numbers of a resource
+// and all its parts.
+func (b *Bridge) updateNumbers(report *Report) {
+	var numbers map[string]uint16
+	for _, id := range slices.Sorted(maps.Keys(b.mounted)) {
+		e := b.mounted[id]
+		selectors, keys := numbered(e.rows, id)
+		if len(selectors) == 0 || e.numbered {
+			continue
+		}
+		if numbers == nil {
+			numbers = numbersOf(b.node)
+		}
+		list := make([]any, len(keys))
+		for i, key := range keys {
+			list[i] = int(numbers[key])
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].(int) < list[j].(int) })
+		e.numbered = true
+		for _, selector := range selectors {
+			value, err := modelValue(selector.ClusterID, selector.AttributeID, list)
+			if err == nil {
+				err = e.mount.Servers[selector.PartRole][selector.ClusterID].SetAttributes(map[uint32]any{selector.AttributeID: value})
+			}
+			if err != nil {
+				report.Refused = append(report.Refused, Refusal{ResourceID: id, Reason: fmt.Sprintf("endpoint numbers refused: %v", err)})
+			}
+		}
+	}
+}
+
+// numbered returns the attributes that list the endpoints of a resource and the
+// stable keys of these endpoints.
+func numbered(rows *partRows, id string) (selectors []Selector, keys []string) {
+	key := RootKey(id)
+	if rows.Role != "" {
+		key = PartKey(id, rows.Role)
+	}
+	selectors, keys = slices.Clone(rows.Numbered), []string{key.String()}
+	for _, child := range rows.Children {
+		s, k := numbered(child, id)
+		selectors, keys = append(selectors, s...), append(keys, k...)
+	}
+	return selectors, keys
 }
 
 // settle gives every dynamic row its value. A row whose fact has no usable value
@@ -419,6 +540,10 @@ func settle(rows *partRows, r Resource, last, values map[Selector]any, report *R
 		}
 		if !ok && !row.Row.Nullable {
 			value, ok = last[row.Selector]
+			if !ok && row.Row.Declared != nil {
+				value, err = convertRow(row.Row, row.Row.Declared)
+				ok = err == nil
+			}
 			if !ok {
 				if row.Row.Mandatory {
 					unknown = append(unknown, rowName(rows.Role, row.Row))
@@ -440,7 +565,7 @@ func shapeOf(kind string, rows *partRows) string {
 	var parts []string
 	var walk func(*partRows)
 	walk = func(p *partRows) {
-		parts = append(parts, fmt.Sprintf("%s/%d", p.Role, p.DeviceTypeID))
+		parts = append(parts, fmt.Sprintf("%s/%d/%v/%v", p.Role, p.DeviceTypeID, p.Features, p.Tags))
 		for _, d := range p.Dynamic {
 			parts = append(parts, fmt.Sprintf("%s/%d/%d", d.PartRole, d.ClusterID, d.AttributeID))
 		}
@@ -482,7 +607,7 @@ func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans ma
 		return a.ID < c.ID
 	})
 	built := map[string]*Mount{}
-	ports := &CommandPorts{Input: b.cfg.Input, Operations: b.operations}
+	ports := &CommandPorts{Input: b.cfg.Input, Operations: b.operations, Observe: b.observe}
 	compose := func(p plan) bool {
 		mount, err := composeEndpoint(p.resource.ID, p.rows, p.initial(), p.commands, ports)
 		if err != nil {
@@ -532,6 +657,11 @@ func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans ma
 		delete(b.mounted, id)
 	}
 	for _, p := range append(replaceList, addList...) {
+		// The SDK restores the last value a controller wrote to a non-volatile
+		// attribute. The value read back takes its place.
+		for selector := range p.commands {
+			built[p.resource.ID].markWritten(selector.PartRole, selector.ClusterID)
+		}
 		b.mounted[p.resource.ID] = &entry{mount: built[p.resource.ID], rows: p.rows, resource: p.resource, shape: p.shape, applied: p.values}
 	}
 	return nil
@@ -549,12 +679,14 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 		if !ok {
 			continue
 		}
+		e.mount.setting.Lock()
+		written := e.mount.takeWritten()
 		batches := map[Selector]map[uint32]any{}
 		var walk func(*partRows)
 		walk = func(rows *partRows) {
 			for _, d := range rows.Dynamic {
 				v := p.values[d.Selector]
-				if old, had := e.applied[d.Selector]; had && reflect.DeepEqual(old, v) {
+				if old, had := e.applied[d.Selector]; had && !written[Selector{PartRole: d.PartRole, ClusterID: d.ClusterID}] && reflect.DeepEqual(old, v) {
 					continue
 				}
 				key := Selector{PartRole: d.PartRole, ClusterID: d.ClusterID}
@@ -575,6 +707,10 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 			}
 			if err := setter.SetAttributes(values); err != nil {
 				report.Refused = append(report.Refused, Refusal{ResourceID: id, Reason: fmt.Sprintf("value change refused: %v", err)})
+				if written[key] {
+					// The server still holds the value written.
+					e.mount.markWritten(key.PartRole, key.ClusterID)
+				}
 				continue
 			}
 			for attr, v := range values {
@@ -582,6 +718,9 @@ func (b *Bridge) updateValues(plans map[string]plan, report *Report) {
 			}
 		}
 		e.resource = p.resource
+		e.mount.setServed(e.applied)
+		e.mount.refreshes++
+		e.mount.setting.Unlock()
 	}
 }
 

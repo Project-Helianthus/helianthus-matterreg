@@ -54,7 +54,7 @@ func placed(t *testing.T, rows []composition.AttributeRow, elements ...string) *
 			}
 		}
 		return false
-	})
+	}, nothingKnown)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestFieldWithoutASourceIsNamedOrLeftOut(t *testing.T) {
 	if p := placed(t, optional, "synthetic.maximum"); len(p.Missing) != 0 || len(p.Dynamic) != 0 {
 		t.Fatalf("optional attribute: missing %v dynamic %v", p.Missing, p.Dynamic)
 	}
-	if err := fill(&partRows{}, nil, accuracyRows()[:1], func(Selector, string) bool { return true }); err == nil {
+	if err := fill(&partRows{}, nil, accuracyRows()[:1], func(Selector, string) bool { return true }, nothingKnown); err == nil {
 		t.Fatal("an attribute built from no field is accepted")
 	}
 }

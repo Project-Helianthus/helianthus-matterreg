@@ -12,6 +12,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
@@ -28,7 +29,8 @@ const (
 )
 
 // Errors of dispatch. None carries an Interaction Model status, so the SDK
-// answers FAILURE.
+// answers FAILURE. A value refused by a check whose status Matter states carries
+// that status.
 var (
 	ErrNoPorts      = errors.New("command: no semantic input or scoped operations")
 	ErrNoInverse    = errors.New("command: the row names no known inverse encoder")
@@ -36,51 +38,115 @@ var (
 	ErrNotConfirmed = errors.New("command: the operation has no correlated readback")
 )
 
+// Observe reads what the endpoint of the mounted resource shows on a cut.
+type Observe func(ctx context.Context, ref graph.CutRef) (Observed, error)
+
 // Dispatcher dispatches the commands of one mounted resource.
 type Dispatcher struct {
-	node  driver.NodeRef
-	input driver.SemanticInput
-	ops   driver.ScopedOperations
+	node    driver.NodeRef
+	input   driver.SemanticInput
+	ops     driver.ScopedOperations
+	observe Observe
 }
 
 // New returns the dispatcher of the resource node. A nil input or operations
-// dispatches nothing.
+// dispatches nothing. A row whose argument depends on what the endpoint shows
+// dispatches nothing; NewObserving serves such rows.
 func New(node driver.NodeRef, input driver.SemanticInput, ops driver.ScopedOperations) *Dispatcher {
 	return &Dispatcher{node: node, input: input, ops: ops}
 }
 
+// NewObserving returns the dispatcher of New that reads with observe what the
+// endpoint shows, for the rows whose argument depends on it.
+func NewObserving(node driver.NodeRef, input driver.SemanticInput, ops driver.ScopedOperations, observe Observe) *Dispatcher {
+	d := New(node, input, ops)
+	d.observe = observe
+	return d
+}
+
 // Write dispatches the write of value to the attribute the row maps.
 func (d *Dispatcher) Write(ctx context.Context, row composition.CommandRow, value any) error {
-	return d.dispatch(ctx, row, value)
+	return d.dispatch(ctx, row, value, nil)
 }
 
 // Invoke dispatches the request command the row maps with its decoded fields.
 func (d *Dispatcher) Invoke(ctx context.Context, row composition.CommandRow, fields any) error {
-	return d.dispatch(ctx, row, fields)
+	return d.dispatch(ctx, row, fields, nil)
 }
 
-func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, value any) error {
+// Change dispatches the write or the request command the row maps, unless the
+// endpoint shows the value for the attribute of the row's cluster on the captured
+// cut. It then succeeds without an operation. The value an endpoint serves can be
+// older than a confirmed operation and does not decide this.
+func (d *Dispatcher) Change(ctx context.Context, row composition.CommandRow, attribute uint32, value any) error {
+	return d.dispatch(ctx, row, value, &attribute)
+}
+
+func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, value any, unlessShown *uint32) error {
 	if d == nil || d.input == nil || d.ops == nil {
 		return ErrNoPorts
 	}
-	inv, ok := inverses[row.InverseEncoder]
+	rule, ok := rules[row.InverseEncoder]
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrNoInverse, row.InverseEncoder)
 	}
-	matter, err := integerOf(value)
-	if err != nil {
-		return fmt.Errorf("command: %w", err)
+	asked := ask{row: row, argument: row.Argument, value: value}
+	var arguments []semreg.TypedField
+	var err error
+	if !rule.observed {
+		if arguments, err = rule.arguments(asked); err != nil {
+			return err
+		}
 	}
 	cut, err := d.input.Capture(ctx, driver.Filter{})
 	if err != nil {
 		return fmt.Errorf("command: capture: %w", err)
 	}
-	request, err := d.request(cut, row)
+	if rule.observed || unlessShown != nil {
+		if asked.seen, err = d.look(ctx, cut); err != nil {
+			return err
+		}
+	}
+	if unlessShown != nil && asked.shown(*unlessShown) {
+		return nil
+	}
+	if rule.observed {
+		if arguments, err = observedArguments(rule, &asked); err != nil {
+			return err
+		}
+	}
+	request, err := d.request(cut, asked.row)
 	if err != nil {
 		return err
 	}
-	request.Arguments = []semreg.TypedField{inv.field(matter)}
+	request.Arguments = arguments
+	return d.send(ctx, request)
+}
+
+// look reads the endpoint on the captured cut.
+func (d *Dispatcher) look(ctx context.Context, cut driver.SemanticCut) (Observed, error) {
+	if d.observe == nil {
+		return nil, ErrNoPorts
+	}
+	seen, err := d.observe(ctx, cut.Ref)
+	if err != nil {
+		return nil, fmt.Errorf("command: %w", err)
+	}
+	return seen, nil
+}
+
+// observedArguments turns the value into arguments. Where the resource does not
+// publish the fact the row sets, the row's fallback operation takes its place.
+func observedArguments(rule rule, asked *ask) ([]semreg.TypedField, error) {
+	if fallback := asked.row.Fallback; fallback != nil && !asked.seen.Published(asked.row.Argument) {
+		asked.row.Operation, asked.row.Capability, asked.argument = fallback.Operation, fallback.Capability, fallback.Argument
+	}
+	return rule.arguments(*asked)
+}
+
+func (d *Dispatcher) send(ctx context.Context, request driver.OperationRequest) error {
 	var result driver.OperationResult
+	var err error
 	if deadline, has := ctx.Deadline(); has {
 		request.Timeout = time.Until(deadline)
 		result, err = d.ops.Invoke(ctx, request)

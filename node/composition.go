@@ -1,13 +1,25 @@
 package node
 
 import (
+	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"sync/atomic"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"thingfabric.dev/go-fabric/cluster/spec"
+	"thingfabric.dev/go-fabric/cluster/spec/groups"
+	"thingfabric.dev/go-fabric/cluster/spec/identify"
+	"thingfabric.dev/go-fabric/cluster/spec/pumpconfigurationandcontrol"
+	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
+	"thingfabric.dev/go-fabric/cluster/thermo"
+	"thingfabric.dev/go-fabric/contract"
 	"thingfabric.dev/go-fabric/device"
 	"thingfabric.dev/go-fabric/endpoint"
+	"thingfabric.dev/go-fabric/im"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
@@ -35,6 +47,113 @@ type Mount struct {
 	Servers  map[string]map[uint32]spec.AttributeSetter
 	root     *device.Device
 	ports    *CommandPorts
+
+	mu      sync.Mutex
+	written map[Selector]bool
+	served  map[Selector]any
+
+	// setting is held while values are set on the servers, so that a refresh and
+	// the end of a write do not mix. refreshes counts the refreshes applied.
+	setting   sync.Mutex
+	refreshes uint64
+}
+
+// observes reports whether the mount can carry out an operation and read what its
+// endpoint shows on a cut.
+func (m *Mount) observes() bool {
+	return m.ports != nil && m.ports.Input != nil && m.ports.Operations != nil && m.ports.Observe != nil
+}
+
+// markWritten records that a controller's write of a cluster was carried out:
+// the server then holds the value written, and its related attributes can have
+// moved with it, until the next refresh sets what was read back.
+func (m *Mount) markWritten(part string, cluster uint32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.written == nil {
+		m.written = map[Selector]bool{}
+	}
+	m.written[Selector{PartRole: part, ClusterID: cluster}] = true
+}
+
+// takeWritten returns the clusters written since the last call.
+func (m *Mount) takeWritten() map[Selector]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	written := m.written
+	m.written = nil
+	return written
+}
+
+// setServed records the values the endpoint serves, which a command is checked
+// against where the cut has no usable value of its own.
+func (m *Mount) setServed(values map[Selector]any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.served = maps.Clone(values)
+}
+
+func (m *Mount) lastServed() map[Selector]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.served
+}
+
+func (m *Mount) refreshCount() uint64 {
+	m.setting.Lock()
+	defer m.setting.Unlock()
+	return m.refreshes
+}
+
+// settle ends a write of a cluster that began at the given count of refreshes. A
+// refresh applied since then can have set the value read back before the server
+// stored the value written, so the values of the last refresh are set again.
+// Without such a refresh the value read back is still to come.
+func (m *Mount) settle(cluster Selector, since uint64) {
+	m.setting.Lock()
+	defer m.setting.Unlock()
+	if m.refreshes == since {
+		return
+	}
+	values := map[uint32]any{}
+	for selector, value := range m.lastServed() {
+		if selector.PartRole == cluster.PartRole && selector.ClusterID == cluster.ClusterID {
+			values[selector.AttributeID] = value
+		}
+	}
+	setter, ok := m.Servers[cluster.PartRole][cluster.ClusterID]
+	if !ok || setter.SetAttributes(values) != nil {
+		m.markWritten(cluster.PartRole, cluster.ClusterID)
+	}
+}
+
+// settleWrites settles every write of a server after the server stored it. The
+// returned function is called at the start of the write veto.
+func (m *Mount) settleWrites(srv contract.ClusterServer, cluster Selector) (begin func()) {
+	if thermostat, ok := srv.(*thermostatServer); ok {
+		thermostat.settling = func() func() {
+			since := m.refreshCount()
+			return func() { m.settle(cluster, since) }
+		}
+		return func() {}
+	}
+	notifier, ok := srv.(contract.AttributeChangeNotifier)
+	if !ok {
+		return func() {}
+	}
+	// The SDK's generic server runs the veto and the store of one write before the
+	// veto of the next, and tells its listeners after both. A write that begins
+	// therefore settles the one before it, whose listener may not have run yet.
+	var since atomic.Uint64
+	notifier.OnAttributeChange(func(change contract.Change) {
+		if change.Origin == contract.OriginControllerWrite {
+			m.settle(cluster, since.Load())
+		}
+	})
+	return func() {
+		m.settle(cluster, since.Load())
+		since.Store(m.refreshCount())
+	}
 }
 
 // Spec implements the SDK's node.Endpoint.
@@ -86,7 +205,7 @@ func composePart(resourceID string, rows *partRows, initial map[Selector]Value, 
 		if srv == nil {
 			continue
 		}
-		if err := mountCommands(ref, srv, rowsOf(mount.Commands, rows.Role, id), mount.ports); err != nil {
+		if err := mountCommands(ref, srv, rowsOf(mount.Commands, rows.Role, id), mount); err != nil {
 			return nil, fmt.Errorf("cluster 0x%04X: %w", id, err)
 		}
 		if setter, ok := srv.(spec.AttributeSetter); ok {
@@ -140,6 +259,29 @@ func declarations(rows *partRows, initial map[Selector]Value) ([]device.Declarat
 	}
 	var out []device.Declaration
 	for _, id := range rows.Servers {
+		switch id {
+		case identify.ClusterID:
+			// The endpoint assembler mounts Identify itself and takes no value for it.
+			continue
+		case groups.ClusterID:
+			// So it does with Groups, for an endpoint that opts in.
+			out = append(out, clusterDeclaration{spec.ClusterDeclaration{Cluster: id}})
+			continue
+		case thermostat.ClusterID:
+			srv, err := newThermostat(rows.Features[id], byCluster[id])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, device.HostServer(srv))
+			continue
+		case pumpconfigurationandcontrol.ClusterID:
+			srv, err := newPump(rows.Features[id], byCluster[id])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, device.HostServer(srv))
+			continue
+		}
 		decl := spec.ClusterDeclaration{Cluster: id, Initial: byCluster[id]}
 		if rows.HasFeatures[id] {
 			decl.Features, decl.HasFeatures = rows.Features[id], true
@@ -157,4 +299,149 @@ func stored(matterType string, nullable bool, value Value) (any, error) {
 		return nil, nil
 	}
 	return convert(matterType, value.Value)
+}
+
+// limitOf names the absolute limit that takes the place of a user limit of the
+// heating setpoint.
+var limitOf = map[uint32]uint32{
+	thermostat.AttrMinHeatSetpointLimit: thermostat.AttrAbsMinHeatSetpointLimit,
+	thermostat.AttrMaxHeatSetpointLimit: thermostat.AttrAbsMaxHeatSetpointLimit,
+}
+
+// thermostatServer is the SDK's thermostat without the optional attributes no
+// row states. The SDK's server always has the setpoint limits and the
+// calibration of the temperature.
+type thermostatServer struct {
+	*thermo.ThermostatServer
+	repeated repeats
+	hidden   map[uint32]bool
+	// settling begins a write and returns what ends it; nil without command rows.
+	settling func() func()
+}
+
+func newThermostat(features uint32, initial map[uint32]any) (*thermostatServer, error) {
+	// The cluster's own defaults, until the values of the rows are set.
+	server, err := thermo.New(thermo.ThermostatConfig{
+		Features: features, InitialHeatingSetpoint: 2000, AbsMinHeatSetpointLimit: 700, AbsMaxHeatSetpointLimit: 3000,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &thermostatServer{ThermostatServer: server, hidden: map[uint32]bool{}}
+	for _, id := range []uint32{
+		thermostat.AttrAbsMinHeatSetpointLimit, thermostat.AttrAbsMaxHeatSetpointLimit,
+		thermostat.AttrMinHeatSetpointLimit, thermostat.AttrMaxHeatSetpointLimit,
+		thermostat.AttrLocalTemperatureCalibration,
+	} {
+		if _, stated := initial[id]; !stated {
+			out.hidden[id] = true
+		}
+	}
+	if err := out.SetAttributes(initial); err != nil {
+		return nil, fmt.Errorf("thermostat: %w", err)
+	}
+	return out, nil
+}
+
+// SetAttributes implements spec.AttributeSetter. A user limit the endpoint does
+// not have follows the absolute one, which takes its place.
+func (s *thermostatServer) SetAttributes(values map[uint32]any) error {
+	values = maps.Clone(values)
+	for user, absolute := range limitOf {
+		if value, ok := values[absolute]; ok && s.hidden[user] {
+			values[user] = value
+		}
+	}
+	return s.ThermostatServer.SetAttributes(values)
+}
+
+func (s *thermostatServer) without(ids []uint32) []uint32 {
+	return slices.DeleteFunc(slices.Clone(ids), func(id uint32) bool { return s.hidden[id] })
+}
+
+// MatterAttributes implements contract.ClusterAttributeLister.
+func (s *thermostatServer) MatterAttributes() []uint32 {
+	return s.without(s.ThermostatServer.MatterAttributes())
+}
+
+// MatterRead implements contract.ClusterServer.
+func (s *thermostatServer) MatterRead(id uint32) (any, bool) {
+	if s.hidden[id] {
+		return nil, false
+	}
+	return s.ThermostatServer.MatterRead(id)
+}
+
+// MatterWrite implements contract.ClusterServer.
+func (s *thermostatServer) MatterWrite(ctx context.Context, id uint32, value any) error {
+	_, err := s.MatterWriteChanged(ctx, id, value)
+	return err
+}
+
+// MatterWriteChanged is MatterWrite that reports whether an attribute changed.
+func (s *thermostatServer) MatterWriteChanged(ctx context.Context, id uint32, value any) (bool, error) {
+	if s.hidden[id] {
+		return false, spec.Errorf(im.StatusUnsupportedAttribute, "thermostat: attribute 0x%04X is not served", id)
+	}
+	if s.settling != nil {
+		defer s.settling()()
+	}
+	changed := false
+	err := s.repeated.write(ctx, id, value, func(ctx context.Context) (err error) {
+		changed, err = s.ThermostatServer.MatterWriteChanged(ctx, id, value)
+		return err
+	})
+	return changed, err
+}
+
+func (s *thermostatServer) repeats() *repeats { return &s.repeated }
+
+// OnAttributeChange implements contract.AttributeChangeNotifier.
+func (s *thermostatServer) OnAttributeChange(report func(contract.Change)) func() {
+	return s.ThermostatServer.OnAttributeChange(func(change contract.Change) {
+		if change.Attributes = s.without(change.Attributes); len(change.Attributes) > 0 {
+			report(change)
+		}
+	})
+}
+
+// pumpServer is the SDK's generic server of Pump Configuration and Control, whose
+// operation mode a controller writes.
+type pumpServer struct {
+	*spec.Server
+	repeated repeats
+}
+
+func newPump(features uint32, initial map[uint32]any) (*pumpServer, error) {
+	server, err := spec.NewServer(pumpconfigurationandcontrol.Definition, spec.Options{
+		Features: features, Attributes: slices.Sorted(maps.Keys(initial)),
+	}, spec.ServerConfig{Initial: initial})
+	if err != nil {
+		return nil, fmt.Errorf("pump configuration and control: %w", err)
+	}
+	return &pumpServer{Server: server}, nil
+}
+
+func (s *pumpServer) repeats() *repeats { return &s.repeated }
+
+// MatterWrite implements contract.ClusterServer.
+func (s *pumpServer) MatterWrite(ctx context.Context, id uint32, value any) error {
+	_, err := s.MatterWriteCommit(ctx, id, value)
+	return err
+}
+
+// MatterWriteChanged is MatterWrite that reports whether an attribute changed.
+func (s *pumpServer) MatterWriteChanged(ctx context.Context, id uint32, value any) (bool, error) {
+	changed, err := s.MatterWriteCommit(ctx, id, value)
+	return len(changed) > 0, err
+}
+
+// MatterWriteCommit is MatterWrite that names the attributes that changed.
+func (s *pumpServer) MatterWriteCommit(ctx context.Context, id uint32, value any) ([]uint32, error) {
+	var changed []uint32
+	err := s.repeated.write(ctx, id, value, func(ctx context.Context) (err error) {
+		changed, err = s.Server.MatterWriteCommit(ctx, id, value)
+		return err
+	})
+	return changed, err
 }

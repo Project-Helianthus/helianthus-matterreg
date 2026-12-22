@@ -5,19 +5,27 @@ import (
 	"errors"
 	"fmt"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"thingfabric.dev/go-fabric/cluster/spec"
+	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
+	"thingfabric.dev/go-fabric/cluster/spec/waterheatermode"
 	"thingfabric.dev/go-fabric/contract"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/command"
+	"github.com/Project-Helianthus/helianthus-matterreg/publication"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
 // CommandPorts are the session's ports the command dispatch acts through.
+// Observe reads what the endpoint of a mount shows on a cut; without it a
+// command whose argument depends on that dispatches nothing.
 type CommandPorts struct {
 	Bridge     driver.BridgeID
 	Input      driver.SemanticInput
 	Operations driver.ScopedOperations
+	Observe    func(ctx context.Context, ref graph.CutRef, mount *Mount) (command.Observed, error)
 }
 
 // Command errors; neither carries an Interaction Model status.
@@ -25,15 +33,23 @@ var (
 	ErrUnmapped  = errors.New("node: the attribute has no command row")
 	ErrNoVeto    = errors.New("node: the cluster server takes no write veto")
 	errNoHandler = errors.New("node: the cluster server takes no command handlers")
+	errNotServed = errors.New("node: the resource has no endpoint on the cut")
 )
 
 // mountCommands installs on one cluster server the one write veto and a handler
 // for each request command that has a row. rows are the rows of that part and
-// cluster. Without ports the veto and the handlers dispatch nothing.
-func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []composition.CommandRow, ports *CommandPorts) error {
+// cluster. Without the ports of the mount the veto and the handlers dispatch
+// nothing.
+func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []composition.CommandRow, mount *Mount) error {
 	var dispatcher *command.Dispatcher
-	if ports != nil {
-		dispatcher = command.New(ref, ports.Input, ports.Operations)
+	if ports := mount.ports; ports != nil {
+		var observe command.Observe
+		if ports.Observe != nil {
+			observe = func(ctx context.Context, cut graph.CutRef) (command.Observed, error) {
+				return ports.Observe(ctx, cut, mount)
+			}
+		}
+		dispatcher = command.NewObserving(ref, ports.Input, ports.Operations, observe)
 	}
 	byID := make(map[uint32]composition.CommandRow, len(rows))
 	for _, row := range rows {
@@ -43,13 +59,44 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 	if !ok {
 		return fmt.Errorf("%w: %T", ErrNoVeto, srv)
 	}
+	write := func(row composition.CommandRow, err error) error {
+		if err == nil {
+			mount.markWritten(row.PartKey, row.ClusterID)
+		}
+		return err
+	}
+	begin := func() {}
+	if len(rows) > 0 {
+		begin = mount.settleWrites(srv, Selector{PartRole: rows[0].PartKey, ClusterID: rows[0].ClusterID})
+	}
 	veto.SetBeforeWrite(func(ctx context.Context, attrID uint32, value any) error {
+		mark, ok := ctx.Value(vetoed{}).(*vetoMark)
+		if !ok {
+			mark = &vetoMark{}
+		}
+		mark.asked = true
+		if srv.MatterClusterID() == thermostat.ClusterID && attrID == thermostat.AttrControlSequenceOfOperation {
+			// The server takes a write of any valid value and keeps its own.
+			return nil
+		}
 		row, ok := byID[attrID]
 		if !ok {
 			return ErrUnmapped
 		}
-		return dispatcher.Write(ctx, row, value)
+		begin()
+		err := write(row, dispatcher.Write(ctx, row, value))
+		mark.confirmed = err == nil
+		return err
 	})
+	if server, ok := srv.(interface{ repeats() *repeats }); ok && mount.observes() {
+		server.repeats().dispatch = func(ctx context.Context, attrID uint32, value any) error {
+			row, ok := byID[attrID]
+			if !ok {
+				return nil
+			}
+			return write(row, dispatcher.Change(ctx, row, attrID, value))
+		}
+	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -58,14 +105,132 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 		return fmt.Errorf("%w: %T", errNoHandler, srv)
 	}
 	for _, row := range rows {
-		err := registrar.Handle(row.ElementID, func(ctx context.Context, fields any) (any, error) {
-			return nil, dispatcher.Invoke(ctx, row, fields)
-		})
-		if err != nil && !errors.Is(err, spec.ErrNotAccepted) {
+		handler := func(ctx context.Context, fields any) (any, error) { return nil, dispatcher.Invoke(ctx, row, fields) }
+		if row.ClusterID == waterheatermode.ClusterID && row.ElementID == waterheatermode.CmdChangeToMode {
+			handler = changeToMode(func(ctx context.Context, fields any) error {
+				return dispatcher.Change(ctx, row, waterheatermode.AttrCurrentMode, fields)
+			})
+		}
+		if err := registrar.Handle(row.ElementID, handler); err != nil && !errors.Is(err, spec.ErrNotAccepted) {
 			return err
 		}
 	}
 	return nil
+}
+
+// vetoed is the context key of the vetoMark of one write.
+type vetoed struct{}
+
+// vetoMark is what the write veto did in one write: it ran, and its operation was
+// confirmed.
+type vetoMark struct{ asked, confirmed bool }
+
+// repeats dispatches the writes the SDK's servers answer without their veto: those
+// of the value a server holds. After a confirmed operation the server holds the
+// value from before it until the next refresh, or the value written instead of the
+// value read back, so the cut decides whether the value is the present one.
+// dispatch is nil without the ports of the mount.
+type repeats struct {
+	dispatch func(ctx context.Context, attrID uint32, value any) error
+}
+
+// write runs a server's write and dispatches the value if the veto did not run.
+// A confirmed operation is a success whatever the server answers after it: the
+// server checks the value again, against limits that can be older than the cut
+// the operation was checked against. A value it does not store comes with the next
+// refresh.
+func (r *repeats) write(ctx context.Context, attrID uint32, value any, store func(context.Context) error) error {
+	var mark vetoMark
+	err := store(context.WithValue(ctx, vetoed{}, &mark))
+	if mark.confirmed {
+		return nil
+	}
+	if err != nil || mark.asked || r.dispatch == nil {
+		return err
+	}
+	return r.dispatch(ctx, attrID, value)
+}
+
+// changeToMode answers ChangeToMode with its response. A request for the mode the
+// cut holds is a success without an operation.
+func changeToMode(change func(ctx context.Context, fields any) error) spec.CommandHandler {
+	return func(ctx context.Context, fields any) (any, error) {
+		err := change(ctx, fields)
+		switch {
+		case err == nil:
+			return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusSuccess}, nil
+		case errors.Is(err, command.ErrNotOffered):
+			return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusUnsupportedMode, StatusText: "the mode is not offered"}, nil
+		}
+		return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusGenericFailure, StatusText: "the mode was not changed"}, nil
+	}
+}
+
+// observed is what an endpoint shows on one cut.
+type observed struct {
+	facts facts
+	rows  map[string]*partRows
+	plan  plan
+}
+
+// Value implements command.Observed.
+func (o observed) Value(part string, cluster, attribute uint32) (any, bool) {
+	rows, ok := o.rows[part]
+	if !ok {
+		return nil, false
+	}
+	if attribute == attrFeatureMap {
+		return rows.Features[cluster], rows.HasFeatures[cluster]
+	}
+	if value, ok := o.plan.values[Selector{PartRole: part, ClusterID: cluster, AttributeID: attribute}]; ok {
+		return value, value != nil
+	}
+	value, ok := rows.Declared[cluster][attribute]
+	return value, ok
+}
+
+// Published implements command.Observed.
+func (o observed) Published(element string) bool { return o.facts.published(element) }
+
+// Fact implements command.Observed.
+func (o observed) Fact(element string) (semreg.Value, bool) { return o.facts.value(element) }
+
+// observe plans the endpoint of a mount from a cut as Apply does and returns
+// what it would show. It takes no lock of the bridge: a command can run while the
+// bridge is being refreshed.
+func (b *Bridge) observe(ctx context.Context, ref graph.CutRef, mount *Mount) (command.Observed, error) {
+	resources, err := b.readResources(ctx, b.cfg.Input, ref)
+	if err != nil {
+		return nil, err
+	}
+	var live []publication.Live
+	for _, r := range resources {
+		for _, element := range r.Elements {
+			live = append(live, publication.Live{ResourceID: r.ID, Element: element})
+		}
+	}
+	admitted := admittedOf(b.rule.Decide(live))
+	for _, r := range resources {
+		set, ok := admitted[r.ID]
+		if r.ID != mount.Ref || !ok {
+			continue
+		}
+		p, refusal := b.planFrom(r, set, mount.lastServed(), &Report{})
+		if refusal != nil {
+			return nil, fmt.Errorf("%w: %s", errNotServed, refusal.Reason)
+		}
+		out := observed{facts: r.facts, plan: p, rows: map[string]*partRows{}}
+		var walk func(*partRows)
+		walk = func(rows *partRows) {
+			out.rows[rows.Role] = rows
+			for _, child := range rows.Children {
+				walk(child)
+			}
+		}
+		walk(p.rows)
+		return out, nil
+	}
+	return nil, errNotServed
 }
 
 // rowsOf returns the rows of one part and cluster.

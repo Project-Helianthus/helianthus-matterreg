@@ -1,6 +1,6 @@
 // Package waterheatermanagement is the Water Heater Management cluster table of Matter 1.6.1: identity, feature map,
-// attributes and commands with their conformance. The target maps no attribute of this cluster, so the table carries
-// no transformed row, no encoder and no operation.
+// attributes and commands with their conformance. The rows and operations the target maps depend on the resource, so
+// they are in the device profile: waterheater.
 package waterheatermanagement
 
 import "github.com/Project-Helianthus/helianthus-matterreg/targets/clusters"

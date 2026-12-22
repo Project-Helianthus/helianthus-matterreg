@@ -247,84 +247,90 @@ are not semantic, runtime, interoperability, certification or hardware validatio
 
 ## Domestic hot water and heat generator profiles
 
-Two resource kinds are composed here; the cluster tables are under
-`targets/clusters/` (`waterheatermanagement`, `waterheatermode`, `thermostat`,
-and for the heat generator the Power Source, Device Energy Management and
-electrical tables). The target maps no row for the domestic hot water or heat
-generator services (both `unsupported`), so the device-type choice follows the
-composition table of the parent issue and is a Hypothesis, not a proven target
-correspondence.
+The values, their conversions and the declared values of both profiles are those
+of the [Matter target](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/targets/matter-1.6.1-v1.md).
+A value or command that the target refuses requests no operation and changes no
+attribute. A write or command succeeds when SemReg reports the value read back.
 
-**Domestic hot water** (`resource.domestic_hot_water`, profile
-`targets/clusters/waterheater/`) composes as Water Heater `0x050F` (revision 1).
-It mounts on the root: Water Heater Management `0x0094`, Water Heater Mode
-`0x009E` and Thermostat `0x0201` with the feature HEAT, all mandatory. Identify
-is optional. The nested Power Source, Temperature Sensor and Device Energy
-Management device types are optional, and the Electrical Sensor device type has
-conformance described elsewhere in the data model; none is mounted.
+### Domestic hot water
 
-Every dynamic mandatory element is `missing` with reason `matter.unmapped.v1`:
-Water Heater Management `HeaterTypes`, `HeatDemand`, `BoostState`; Water Heater
-Mode `SupportedModes`, `CurrentMode`; Thermostat `LocalTemperature`,
-`ControlSequenceOfOperation`, `SystemMode` and `OccupiedHeatingSetpoint` (required
-by HEAT). Declared, fixed by the data model or the device type: the Descriptor
-values, every `ClusterRevision`, the Water Heater Management and Water Heater
-Mode `FeatureMap` (none) and the Thermostat `FeatureMap` (HEAT). The mandatory
-commands `Boost`, `CancelBoost`, `ChangeToMode` and `SetpointRaiseLower` have no
-mapped operation, so no command handler, inverse encoder or writable row exists.
-The DHW set point `thermal.setpoint.dhw_temperature_setpoint` is stated in kelvin
-and the target gives no conversion to the Thermostat `temperature` type, so it
-stays unknown.
+`resource.domestic_hot_water` composes as Water Heater `0x050F` (revision 1). The
+profile is `targets/clusters/waterheater/`. The root has Water Heater Management
+`0x0094`, Water Heater Mode `0x009E` and Thermostat `0x0201` with HEAT. Identify
+and the nested Power Source, Temperature Sensor, Device Energy Management and
+Electrical Sensor device types are not mounted.
 
-**Heat generator** (`resource.heat_generator`, profile
-`targets/clusters/heatpump/`) composes as Heat Pump `0x0309` (revision 1). The
-model gives no boiler device type: the Water Heater Management cluster names a
-boiler heat source, but no device type for a boiler generator exists, and no
-source distinguishes a boiler from a heat pump here. Every heat generator
-therefore composes as Heat Pump; this is a Hypothesis and a gap. The root serves
-no cluster besides Descriptor (Identify and the Thermostat client are optional)
-and the device type requires three parts under the one resource root, each in the
-multiplicity the data model gives. They need no separately admitted SemReg
-resource.
-
-| Placement | Device type | Mounted clusters and required features |
+| Attribute | Element | Without a fact |
 | --- | --- | --- |
-| `power_source` | Power Source `0x0011` | Power Source with WIRED; Descriptor with TAGLIST |
+| `HeaterTypes`, `HeatDemand`, `BoostState` | `thermal.dhw.heater_types`, `thermal.dhw.heat_demand`, `thermal.dhw.boost_state` | no endpoint |
+| `SupportedModes` | `thermal.mode.dhw_supported`, at least two entries | no endpoint |
+| `CurrentMode` | `thermal.mode.dhw`, one of the supported modes | no endpoint |
+| `LocalTemperature` | `thermal.measurement.dhw_temperature` | null |
+| `OccupiedHeatingSetpoint` | `thermal.setpoint.dhw_temperature_setpoint` | no endpoint |
+| `AbsMinHeatSetpointLimit`, `AbsMaxHeatSetpointLimit` | `thermal.dhw.setpoint_temperature_minimum`, `thermal.dhw.setpoint_temperature_maximum` of the setpoint record whose value is the setpoint | -50 and 150 degree Celsius |
+| `SystemMode` | `thermal.mode.dhw`: `off` is Off, every other mode is Heat | no endpoint |
+
+| Write or command | Operation |
+| --- | --- |
+| `OccupiedHeatingSetpoint`, `SetpointRaiseLower` | `thermal.operation.set_dhw_temperature`, with the limits as for a zone |
+| `ChangeToMode` | `thermal.operation.set_dhw_mode`; the answer is `ChangeToModeResponse`, and a mode the circuit does not offer is refused in it |
+| `SystemMode` | `thermal.operation.set_dhw_mode` with `off` or `auto`, where the circuit offers it |
+| `Boost`, `CancelBoost` | `thermal.operation.set_dhw_boost` with `active` and the parameters of the request, or `inactive`; a tank percentage is refused |
+
+### Heat generator
+
+`resource.heat_generator` composes as Heat Pump `0x0309` (revision 1). The profile
+is `targets/clusters/heatpump/`. The data model has no device type for a boiler
+and no element tells a boiler from a heat pump, so every heat generator that has
+the values below composes as Heat Pump. The root has no cluster besides
+Descriptor. The three parts belong to the one resource.
+
+| Placement | Device type | Mounted clusters and features |
+| --- | --- | --- |
+| `power_source` | Power Source `0x0011` | Power Source with WIRED; Descriptor with TAGLIST and the tag Grid |
 | `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PA |
-| `electrical_sensor` | Electrical Sensor `0x0510` (min 1) | Electrical Power Measurement with ALTC and `Voltage`, `ActiveCurrent`; Electrical Energy Measurement; Power Topology |
+| `electrical_sensor` | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Electrical Energy Measurement with IMPE and PERE; Power Topology with TREE |
 
-The optional Thermostat, Temperature Sensor and Water Heater device types are not
-mounted.
+| Attribute | Element | Without a fact |
+| --- | --- | --- |
+| `ActivePower` | `thermal.measurement.electrical_power` | null |
+| `PeriodicEnergyImported` | `thermal.energy.electrical_consumed` of the current day | null |
+| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no endpoint |
+| `PowerAdjustmentCapability` | `energy.esa.adjustment_*`, one entry per adjustment range | null |
 
-Every dynamic mandatory element is `missing` with reason `matter.unmapped.v1`:
-Power Source `Status`, `Order`, `Description`, `WiredCurrentType`,
-`EndpointList` and the Descriptor `TagList`; Device Energy Management `EsaType`,
-`EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`,
-`PowerAdjustmentCapability`, `OptOutState`; Electrical Power Measurement
-`PowerMode`, `NumberOfMeasurementTypes`, `Accuracy` with each of its fields,
-`Voltage`, `ActiveCurrent`, `ActivePower`; Electrical Energy Measurement
-`Accuracy` with each of its fields. The one attribute the target maps
-(`evse.ac.current` to `ActiveCurrent`) is bound to the charging-station kinds
-through the connector-phase relation; nothing associates it with a heat
-generator, so the heat generator `ActiveCurrent` row is missing and not fed.
-Missing `FeatureMap` values, because a choice is left open: Electrical Energy
-Measurement (at least one of CUME and PERE) and Power Topology (exactly one of
-NODE, TREE and SET). Declared: the Descriptor values of the root and every part
-(with `FeatureMap` TAGLIST on the Power Source part), every `ClusterRevision`,
-and the fixed `FeatureMap` of Power Source (WIRED), Device Energy Management
-(PA) and Electrical Power Measurement (ALTC). The Device Energy Management Mode
-cluster depends on `ControllableEsa`; nothing establishes it for a heat
-generator, so it is not mounted.
+The Power Source values, the accuracy entries, and `Voltage` and `ActiveCurrent`
+as null are declared by the target. `EndpointList` names the endpoints of the
+heat pump.
+
+The day of `PeriodicEnergyImported` starts at midnight in the time zone of the one
+meter that measures the generator, `equipment.time.timezone`, and ends at the time
+of the observation. A time zone is read as a name of the time zone database, an
+offset such as `+02:00`, or a duration such as `PT2H`. Without one meter, a time
+zone and an observation time on `clock.utc` the attribute is null.
+
+`PowerAdjustRequest` and `CancelPowerAdjustRequest` use
+`energy.operation.adjust_power`. A request that no entry admits, or whose cause
+the opt-out state does not permit, is refused with `CONSTRAINT_ERROR`.
+
+**Energy subject.** The `energy.esa.*` elements are keyed by
+`energy.dimension.subject`. The SemReg catalog gives that dimension the role of a
+resource. It names no resource kind for it and no relation from a heat generator
+to another energy subject. The profile therefore reads these values only where the
+subject is the heat generator itself. A generator whose energy values have another
+subject gets no endpoint.
+
+### Both kinds
+
+Two or more endpoints of one device type under the Aggregator each carry a Common
+Number tag, numbered from 1 in the order of the resource identities.
+
+**Not served.** The Boost and power adjustment events, Device Energy Management
+Mode, the optional Thermostat of a heat pump and the periodic energy event.
 
 **Folds and loss.** The target names no fold for either kind and the profiles
 declare none. Compressor and refrigerant circuit members of a heat generator are
 relations the target does not adopt (`matter.relation_construct_not_adopted.v1`,
 identity loss); their values stay in SemReg, MCP and GraphQL.
 
-**Unknown in the target.** Every other `thermal.*` element, capability, operation, relation and service row of the 1.6.1 target is `unknown` (`matter.unmapped.v1`, or `matter.relation_construct_not_adopted.v1` for relations) or `unsupported` (services, `matter.service_not_requested_item.v1`). The domestic hot water and heat generator profiles have no
-entry in the accepted composition file yet. A resource with a missing mandatory
-row gets no endpoint and the projection report names the row; declared values do
-not admit a resource that has no admitted live element.
-
-**Level.** Source-side declarations from the pinned data model and the target;
-no hardware run is recorded.
+**Level.** The composition and the operations are shown by the node tests with
+synthetic input. No hardware run is recorded.

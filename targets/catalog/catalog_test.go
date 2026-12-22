@@ -89,3 +89,36 @@ func TestCatalogCallersDoNotShareRows(t *testing.T) {
 		t.Fatal("a caller changed the catalog")
 	}
 }
+
+// Every command of a profile names a part and a cluster the profile mounts, and
+// the four heating kinds have commands. Mutation caught: a kind whose commands
+// the catalog drops.
+func TestCatalogCommandsSitAtMountedClusters(t *testing.T) {
+	source, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string]int{}
+	for _, profile := range source.Profiles() {
+		mounted := map[string][]uint32{}
+		for _, row := range profile.Attributes {
+			mounted[row.PartKey] = append(mounted[row.PartKey], row.ClusterID)
+		}
+		for _, part := range profile.Parts {
+			for _, row := range part.Attributes {
+				mounted[part.Role] = append(mounted[part.Role], row.ClusterID)
+			}
+		}
+		for _, row := range profile.Commands {
+			if !slices.Contains(mounted[row.PartKey], row.ClusterID) {
+				t.Errorf("%s has a command at %q cluster %#x, which it does not mount", profile.Kind, row.PartKey, row.ClusterID)
+			}
+			commands[profile.Kind]++
+		}
+	}
+	for kind, want := range map[string]int{"resource.zone": 5, "resource.domestic_hot_water": 6, "resource.pump": 4, "resource.heat_generator": 2} {
+		if commands[kind] != want {
+			t.Errorf("%s has %d commands, want %d", kind, commands[kind], want)
+		}
+	}
+}

@@ -104,3 +104,59 @@ func TestDescriptor(t *testing.T) {
 		t.Fatalf("plain %#v", plain)
 	}
 }
+
+// Mutations caught: a missing row kept beside its source, a source without the
+// identity of the table, an optional attribute made mandatory, a member that
+// is mandatory though its source says it is nullable.
+func TestStatePutsTheSourcesInPlaceOfTheMissingRows(t *testing.T) {
+	c := Cluster{Table: table(), Features: []string{"AAA"}}
+	c.Table.Attributes[4].Nullable, c.Table.Attributes[4].MatterType = true, "int16"
+	rows := c.State("p", Declared(0, 5), Declared(4, nil),
+		composition.AttributeRow{AttributeID: 1, Origin: composition.OriginFields},
+		composition.AttributeRow{AttributeID: 1, Field: "Needed", Origin: composition.OriginSemreg},
+		composition.AttributeRow{AttributeID: 1, Field: "Open", Nullable: true, Origin: composition.OriginSemreg})
+	if len(rows) != len(c.Rows("p"))+3 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	got := byName(rows)
+	if r := got["Synthetic.Always"]; r.Origin != composition.OriginDeclared || r.Declared != 5 || !r.Mandatory || r.PartKey != "p" || r.ClusterID != 0x1234 {
+		t.Fatalf("stated row %#v", r)
+	}
+	if r := got["Synthetic.Optional"]; r.Mandatory || !r.Nullable || r.MatterType != "int16" || r.Name != "Optional" {
+		t.Fatalf("optional row %#v", r)
+	}
+	mandatory := map[string]bool{}
+	for _, r := range rows {
+		if r.AttributeID == 1 {
+			mandatory[r.Field] = r.Mandatory
+		}
+	}
+	if !reflect.DeepEqual(mandatory, map[string]bool{"": true, "Needed": true, "Open": false}) {
+		t.Fatalf("members %v", mandatory)
+	}
+	if r := got["Synthetic.Accuracy"]; r.Origin != composition.OriginMissing {
+		t.Fatalf("a row with no source %#v", r)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("accepted a source of an attribute the table does not have")
+		}
+	}()
+	c.State("p", Declared(0x99, 0))
+}
+
+func TestCodesAndTags(t *testing.T) {
+	if got := Codes("a.mode", map[string]uint64{"off": 0, "on": 4}); !reflect.DeepEqual(got, map[string]uint64{"a.mode.off": 0, "a.mode.on": 4}) {
+		t.Fatalf("codes %v", got)
+	}
+	if r := Ordinal("p"); r.PartKey != "p" || r.ClusterID != 0x001D || r.AttributeID != 0x0004 || r.Origin != composition.OriginOrdinal || r.Declared != 7 || r.Mandatory {
+		t.Fatalf("ordinal row %#v", r)
+	}
+	rows := byName(Tagged(Descriptor("p", 0x0011, 1, []uint32{0x001D}, true, nil), "tag"))
+	if r := rows["Descriptor.TagList"]; r.Origin != composition.OriginDeclared || r.Reason != "" || !reflect.DeepEqual(r.Declared, []any{"tag"}) {
+		t.Fatalf("tag list %#v", r)
+	}
+	if r := rows["Descriptor.ServerList"]; !reflect.DeepEqual(r.Declared, []any{"0x001D"}) {
+		t.Fatalf("server list %#v", r)
+	}
+}
