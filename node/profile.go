@@ -303,7 +303,8 @@ func placeTags(p *partRows, row composition.AttributeRow) error {
 // placeFields places an attribute built from its fields. Its mandatory fields
 // need a source each, a fact or a declared value; without one a mandatory
 // attribute is missing and an optional one is not served. An optional field
-// without a source is left out.
+// without a source is left out. A field whose element is not admitted has its
+// declared value alone, whatever the resource's facts state.
 func placeFields(p *partRows, row composition.AttributeRow, fields []composition.AttributeRow, admitted fed) error {
 	if len(fields) == 0 {
 		return fmt.Errorf("%s is built from its fields and has no field row", row.ReportName())
@@ -315,7 +316,10 @@ func placeFields(p *partRows, row composition.AttributeRow, fields []composition
 		selector.Field = field.Field
 		switch {
 		case field.Origin == composition.OriginDeclared,
-			field.Origin == composition.OriginSemreg && (field.Declared != nil || admitted(selector, field.Element)):
+			field.Origin == composition.OriginSemreg && admitted(selector, field.Element):
+			dynamic.Fields = append(dynamic.Fields, field)
+		case field.Origin == composition.OriginSemreg && field.Declared != nil:
+			field.Origin = composition.OriginDeclared
 			dynamic.Fields = append(dynamic.Fields, field)
 		case field.Mandatory:
 			missing = append(missing, field.ReportName())

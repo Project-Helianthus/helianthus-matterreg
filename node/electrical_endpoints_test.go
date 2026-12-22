@@ -549,7 +549,8 @@ type station struct {
 	cfg   node.Config
 }
 
-func startStation(t *testing.T, furnish func(*plant)) *station {
+// startStation starts a station whose roster withholds the named elements.
+func startStation(t *testing.T, furnish func(*plant), withheld ...string) *station {
 	t.Helper()
 	p := newPlant(t)
 	p.add("site", "resource.site", "")
@@ -568,7 +569,11 @@ func startStation(t *testing.T, furnish func(*plant)) *station {
 	cfg.Lens, cfg.Join = lenses[0], lenses[1:]
 	for _, element := range p.catalog.Elements() {
 		if element.Fact != nil {
-			cfg.Roster = append(cfg.Roster, publication.Row{Element: string(element.Ref.ID), Kind: "attribute", Disposition: publication.Transformed})
+			disposition := publication.Transformed
+			if slices.Contains(withheld, string(element.Ref.ID)) {
+				disposition = publication.Withheld
+			}
+			cfg.Roster = append(cfg.Roster, publication.Row{Element: string(element.Ref.ID), Kind: "attribute", Disposition: disposition})
 		}
 	}
 	s := &station{heating: &heating{house: newHouse(), t: t, ctx: bounded(t), site: f.Site}, plant: p, fix: f, cfg: cfg}
@@ -789,6 +794,32 @@ func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T)
 		if len(got[id]) != count {
 			t.Errorf("%s refuses %q, want %d values without a direction", id, got[id], count)
 		}
+	}
+}
+
+// TestAWithheldAccuracyElementIsNotServed withholds two accuracy facts that the
+// inverter states. Mutation caught: the value of an element that is not admitted
+// in place of the declared one.
+func TestAWithheldAccuracyElementIsNotServed(t *testing.T) {
+	withheld := []string{"pv.accuracy.measured_maximum_active_power", "pv.accuracy.ratio_maximum"}
+	s := startStation(t, func(p *plant) { p.inverter(inverterID) }, withheld...)
+	for _, element := range withheld {
+		if !slices.ContainsFunc(s.bridge.Report().Withheld, func(w publication.Withholding) bool {
+			return w.ResourceID == inverterID && w.Element == element
+		}) {
+			t.Errorf("%s is not reported as withheld", element)
+		}
+	}
+	sensor := s.part(inverterID, solarpower.RoleElectricalSensor)
+	accuracy, _ := s.read(sensor, clusterElecPwr, 2).(spec.List[electricalpowermeasurement.MeasurementAccuracyStruct])
+	power := accuracyEntry(5, true, 5000000, 10000)
+	power.MaxMeasuredValue = 1 << 62
+	if len(accuracy) != 4 || !reflect.DeepEqual(accuracy[0], power) || !reflect.DeepEqual(accuracy[1], accuracyEntry(1, true, 1<<62, 10000)) {
+		t.Errorf("accuracy %+v, want the declared maximum and ratio", accuracy)
+	}
+	energy, _ := s.read(sensor, clusterElecEnrg, 0).(electricalenergymeasurement.MeasurementAccuracyStruct)
+	if !energy.Measured || len(energy.AccuracyRanges) != 1 || *energy.AccuracyRanges[0].PercentMax != 10000 {
+		t.Errorf("energy accuracy %+v, want the declared ratio", energy)
 	}
 }
 
