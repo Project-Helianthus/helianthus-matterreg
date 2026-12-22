@@ -21,6 +21,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/node/nodetest"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/catalog"
 )
 
 type session struct {
@@ -219,6 +220,57 @@ func TestStartTakesTheSessionInputAndStopClosesIt(t *testing.T) {
 	}
 	if report := instance.Stop(ctx); !report.Confirmed {
 		t.Fatalf("second stop = %+v", report)
+	}
+}
+
+// TestFactoryUsesTheProfileOfEveryDeviceKind publishes one resource of each
+// catalog kind with one mapped fact. None is complete yet, so each is refused by
+// its missing rows and none for want of a profile.
+func TestFactoryUsesTheProfileOfEveryDeviceKind(t *testing.T) {
+	source, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []nodetest.Item
+	for _, profile := range source.Profiles() {
+		items = append(items, nodetest.Item{ID: "synthetic." + profile.Kind, Kind: profile.Kind, Facts: []nodetest.Fact{{Element: "evse.ac.current"}}})
+	}
+	items = append(items, nodetest.Item{ID: "synthetic.unmapped", Kind: "resource.unmapped", Facts: []nodetest.Fact{{Element: "evse.ac.current"}}})
+	raw, err := json.Marshal(Options{EndpointStore: t.TempDir(), Listen: "127.0.0.1:0", AnnounceOff: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := NewFactory()
+	plans, err := factory.Plan(semdriver.Config{Instance: "one", Enabled: true, Options: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	constructed, err := factory.Construct(ctx, plans[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := nodetest.NewInput()
+	input.Publish(items, nil)
+	if err := constructed.Start(ctx, session{input: input, ops: &scopedOps{}}); err != nil {
+		t.Fatal(err)
+	}
+	report := constructed.(*instance).bridge.Report()
+	if stopped := constructed.Stop(ctx); !stopped.Confirmed {
+		t.Fatalf("stop = %+v", stopped)
+	}
+	if len(items) < 2 || len(report.Refused) != len(items) || len(report.Endpoints) != 0 {
+		t.Fatalf("%d resources, report %+v", len(items), report)
+	}
+	for _, refusal := range report.Refused {
+		if refusal.ResourceID == "synthetic.unmapped" {
+			if refusal.Reason != "no composition profile for kind resource.unmapped" {
+				t.Errorf("unmapped kind: %+v", refusal)
+			}
+		} else if len(refusal.Missing) == 0 {
+			t.Errorf("%s is refused without a missing row: %s", refusal.ResourceID, refusal.Reason)
+		}
 	}
 }
 

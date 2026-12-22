@@ -24,6 +24,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/publication"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/catalog"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
@@ -91,8 +92,8 @@ type factory struct {
 
 var _ semdriver.Factory = (*factory)(nil)
 
-// NewFactory returns the factory. It loads the embedded composition profiles
-// once, here.
+// NewFactory returns the factory. It loads the composition profile of every
+// mapped device kind once, here.
 func NewFactory() *factory {
 	f := &factory{}
 	f.profiles, f.roster, f.loadErr = load()
@@ -100,7 +101,7 @@ func NewFactory() *factory {
 }
 
 func load() ([]composition.Profile, []publication.Row, error) {
-	source, err := composition.Load()
+	source, err := catalog.Load()
 	if err != nil {
 		return nil, nil, err
 	}

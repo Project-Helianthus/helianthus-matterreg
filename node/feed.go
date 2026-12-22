@@ -3,8 +3,7 @@ package node
 import (
 	"context"
 	"errors"
-	"fmt"
-	"math/big"
+	"slices"
 	"sort"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -17,11 +16,6 @@ import (
 // ErrNoInput is returned by Refresh when the configuration carries no
 // SemanticInput.
 var ErrNoInput = errors.New("node: no SemanticInput is configured")
-
-const (
-	encoderAmpereToMilliampere = "ampere_to_milliampere"
-	encoderKelvinToCentiCelsus = "kelvin_to_centicelsius"
-)
 
 // InitializeFeed applies the session's current capture and records the
 // position from which the next Refresh waits for commits.
@@ -143,70 +137,127 @@ func readLens(ctx context.Context, input driver.SemanticInput, ref graph.CutRef,
 // reached resource its kind, class, depth, the fact elements it carries, the
 // relation keys it appears in and the encoded value of each served attribute
 // that has a usable current value.
+//
+// A resource whose kind has no profile, such as a phase, gets no endpoint. Each
+// of its facts that a row names goes to the nearest resource that contains it
+// and has a profile, through the published relations; its other facts stay with
+// it.
 func (b *Bridge) resourcesOf(lens graph.LensResult) []Resource {
-	factsBy := map[string][]graph.LensFact{}
-	for _, fact := range lens.Facts {
-		factsBy[string(fact.Subject)] = append(factsBy[string(fact.Subject)], fact)
+	kinds := map[string]string{}
+	for _, reached := range lens.Resources {
+		kinds[string(reached.Resource.ResourceID)] = string(reached.Resource.Kind)
 	}
 	relationsBy := map[string][]string{}
 	for _, relation := range lens.Relations {
 		if !relation.InPlane {
 			continue
 		}
-		key := RelationKey(string(relation.Definition.ID), string(relation.From), string(relation.To))
+		key := relationKeyOf(relation)
 		relationsBy[string(relation.From)] = append(relationsBy[string(relation.From)], key)
 		if relation.To != relation.From {
 			relationsBy[string(relation.To)] = append(relationsBy[string(relation.To)], key)
 		}
 	}
+	containers := containersOf(lens.Relations)
+	own, contained := map[string][]graph.LensFact{}, map[string][]graph.LensFact{}
+	members := map[string][]string{}
+	for _, fact := range lens.Facts {
+		subject := string(fact.Subject)
+		if _, ok := b.profiles[kinds[subject]]; !ok {
+			whole, path := b.containerOf(subject, kinds, containers)
+			if whole != "" && names(b.profiles[kinds[whole]], fact.Key) {
+				contained[whole] = append(contained[whole], fact)
+				members[whole] = addMissing(members[whole], subject)
+				relationsBy[whole] = addMissing(relationsBy[whole], path...)
+				continue
+			}
+		}
+		own[subject] = append(own[subject], fact)
+	}
 	out := make([]Resource, 0, len(lens.Resources))
 	for _, reached := range lens.Resources {
 		id := string(reached.Resource.ResourceID)
 		resource := Resource{
-			ID: id, Kind: string(reached.Resource.Kind), Depth: reached.Depth,
-			RelationKeys: relationsBy[id], Values: map[Selector]Value{},
+			ID: id, Kind: kinds[id], Depth: reached.Depth, Contained: members[id],
+			RelationKeys: relationsBy[id], Values: map[Selector]Value{}, Absent: map[Selector]struct{}{},
 		}
 		if reached.Resource.Anchor.Class == semreg.AnchorComponent {
 			resource.Class = ClassComponent
 		}
-		seen := map[string]struct{}{}
-		for _, fact := range factsBy[id] {
-			element := string(fact.Key.FactID)
-			if _, ok := seen[element]; !ok {
-				seen[element] = struct{}{}
-				resource.Elements = append(resource.Elements, element)
+		for _, facts := range [][]graph.LensFact{own[id], contained[id]} {
+			for _, fact := range facts {
+				resource.Elements = addMissing(resource.Elements, string(fact.Key.FactID))
 			}
 		}
 		sort.Strings(resource.Elements)
+		sort.Strings(resource.Contained)
 		if profile, ok := b.profiles[resource.Kind]; ok {
-			collectValues(&resource, profile, factsBy[id])
+			collectValues(&resource, profile, own[id], contained[id])
 		}
 		out = append(out, resource)
 	}
 	return out
 }
 
-// RelationKey is the key of one relation instance in a target report: its
-// definition, from and to.
-func RelationKey(definition, from, to string) string {
-	return definition + ":" + from + ">" + to
+func addMissing(list []string, items ...string) []string {
+	for _, item := range items {
+		if !slices.Contains(list, item) {
+			list = append(list, item)
+		}
+	}
+	return list
 }
 
-func collectValues(resource *Resource, profile composition.Profile, facts []graph.LensFact) {
+// container is the resource that contains another one and the key of the
+// relation that says so. An empty whole marks a resource that two relations
+// place in different resources.
+type container struct{ whole, key string }
+
+func containersOf(relations []graph.LensRelation) map[string]container {
+	out := map[string]container{}
+	for _, relation := range relations {
+		if !relation.InPlane || relation.CoreType != graph.CoreContains {
+			continue
+		}
+		whole, part := string(relation.From), string(relation.To)
+		if relation.Orientation == graph.OrientationInverse {
+			whole, part = part, whole
+		}
+		if known, ok := out[part]; ok && known.whole != whole {
+			out[part] = container{}
+			continue
+		}
+		out[part] = container{whole: whole, key: relationKeyOf(relation)}
+	}
+	return out
+}
+
+// containerOf returns the nearest resource that contains id and has a profile,
+// and the relation keys that lead to it. It returns "" when there is none.
+func (b *Bridge) containerOf(id string, kinds map[string]string, containers map[string]container) (string, []string) {
+	var path []string
+	for range len(containers) {
+		next := containers[id]
+		if next.whole == "" {
+			return "", nil
+		}
+		path = append(path, next.key)
+		if _, ok := b.profiles[kinds[next.whole]]; ok {
+			return next.whole, path
+		}
+		id = next.whole
+	}
+	return "", nil
+}
+
+// eachFact calls fn for every row of the profile that a fact feeds, with the
+// role of its part.
+func eachFact(profile composition.Profile, fn func(role string, row composition.AttributeRow)) {
 	rows := func(role string, attributes []composition.AttributeRow) {
 		for _, row := range attributes {
-			if row.Origin != composition.OriginSemreg || row.Field != "" {
-				continue
+			if row.Origin == composition.OriginSemreg {
+				fn(role, row)
 			}
-			value, ok := currentValue(row, facts)
-			if !ok {
-				continue
-			}
-			encoded, err := encode(row.Encoder, value)
-			if err != nil {
-				continue
-			}
-			resource.Values[Selector{PartRole: role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}] = Value{Value: encoded}
 		}
 	}
 	rows("", profile.Attributes)
@@ -220,16 +271,68 @@ func collectValues(resource *Resource, profile composition.Profile, facts []grap
 	walk(profile.Parts)
 }
 
-// currentValue is the one usable value of the row's element on the resource:
-// an observed, qualified, promoted, good, available and fresh candidate that
-// the evaluation also reports fresh and available. No usable value, a conflict
-// or more than one candidate is unknown.
-func currentValue(row composition.AttributeRow, facts []graph.LensFact) (semreg.Value, bool) {
+func names(profile composition.Profile, key semreg.FactKey) bool {
+	found := false
+	eachFact(profile, func(_ string, row composition.AttributeRow) { found = found || rowKey(row, key) })
+	return found
+}
+
+func relationKeyOf(relation graph.LensRelation) string {
+	return RelationKey(string(relation.Definition.ID), string(relation.From), string(relation.To))
+}
+
+// RelationKey is the key of one relation instance in a target report: its
+// definition, from and to.
+func RelationKey(definition, from, to string) string {
+	return definition + ":" + from + ">" + to
+}
+
+// collectValues reads the value of each row from the resource's own facts. Only
+// a row that none of them states is read from the facts of the resources it
+// contains; those are never summed.
+func collectValues(resource *Resource, profile composition.Profile, own, contained []graph.LensFact) {
+	eachFact(profile, func(role string, row composition.AttributeRow) {
+		selector := Selector{PartRole: role, ClusterID: row.ClusterID, AttributeID: row.AttributeID, Field: row.Field}
+		facts := matching(row, own)
+		if len(facts) == 0 {
+			facts = matching(row, contained)
+		}
+		if len(facts) == 0 {
+			resource.Absent[selector] = struct{}{}
+			return
+		}
+		value, ok := currentValue(facts)
+		if !ok {
+			return
+		}
+		encoded, err := encode(row, value)
+		if err != nil {
+			resource.ValueRefusals = append(resource.ValueRefusals, ValueRefusal{
+				ResourceID: resource.ID, Row: rowName(role, row), Element: row.Element, Reason: err.Error(),
+			})
+			return
+		}
+		resource.Values[selector] = Value{Value: encoded}
+	})
+}
+
+func matching(row composition.AttributeRow, facts []graph.LensFact) []graph.LensFact {
+	var out []graph.LensFact
+	for _, fact := range facts {
+		if rowKey(row, fact.Key) {
+			out = append(out, fact)
+		}
+	}
+	return out
+}
+
+// currentValue is the one usable value of the facts that state a row: an
+// observed, qualified, promoted, good, available and fresh candidate that the
+// evaluation also reports fresh and available. No usable value, a conflict or
+// more than one candidate is unknown.
+func currentValue(facts []graph.LensFact) (semreg.Value, bool) {
 	var found []semreg.Value
 	for _, fact := range facts {
-		if !rowKey(row, fact.Key) {
-			continue
-		}
 		if len(fact.Conflicts) != 0 {
 			return semreg.Value{}, false
 		}
@@ -257,7 +360,8 @@ func rowKey(row composition.AttributeRow, key semreg.FactKey) bool {
 	}
 	for _, dimension := range key.Dimensions {
 		if string(dimension.ID) == row.Dimension {
-			return true
+			symbol := dimension.Value.Symbol
+			return row.DimensionValue == "" || (symbol != nil && symbol.Token == row.DimensionValue)
 		}
 	}
 	return false
@@ -277,43 +381,4 @@ func evaluated(id semreg.CandidateID, items []semreg.EvaluatedFact) bool {
 		}
 	}
 	return false
-}
-
-// encode converts the SI value of a SemReg fact to the integer a Matter
-// attribute carries. A value the encoding cannot represent exactly is an error.
-func encode(encoder string, value semreg.Value) (int64, error) {
-	switch encoder {
-	case encoderAmpereToMilliampere:
-		return scaled(value, "unit.ampere", big.NewRat(1000, 1), new(big.Rat))
-	case encoderKelvinToCentiCelsus:
-		return scaled(value, "unit.kelvin", big.NewRat(100, 1), big.NewRat(-27315, 1))
-	}
-	return 0, fmt.Errorf("encoder %q is not known", encoder)
-}
-
-func scaled(value semreg.Value, unit semreg.DefinitionID, factor, offset *big.Rat) (int64, error) {
-	if value.Kind != semreg.ValueQuantity || value.Quantity == nil || value.Quantity.Unit != unit {
-		return 0, fmt.Errorf("value is not a quantity in %s", unit)
-	}
-	coefficient, ok := new(big.Int).SetString(value.Quantity.Number.Coefficient, 10)
-	if !ok {
-		return 0, fmt.Errorf("coefficient is not an integer")
-	}
-	exponent := int64(value.Quantity.Number.Exponent10)
-	if exponent > 64 || exponent < -64 {
-		return 0, fmt.Errorf("exponent is out of range")
-	}
-	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(max(exponent, -exponent)), nil)
-	number := new(big.Rat).SetInt(coefficient)
-	if exponent >= 0 {
-		number.Mul(number, new(big.Rat).SetInt(power))
-	} else {
-		number.Quo(number, new(big.Rat).SetInt(power))
-	}
-	number.Mul(number, factor)
-	number.Add(number, offset)
-	if !number.IsInt() || !number.Num().IsInt64() {
-		return 0, fmt.Errorf("value is not an exact integer of the Matter unit")
-	}
-	return number.Num().Int64(), nil
 }

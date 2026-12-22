@@ -1,13 +1,17 @@
 package node_test
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"thingfabric.dev/go-fabric/controller/client"
 	"thingfabric.dev/go-fabric/fabrictest"
 
@@ -341,5 +345,252 @@ func TestRefreshAfterResyncReadsCommitsAgainAndDoesNotRecapture(t *testing.T) {
 	_, pair := f.Commission(ctx)
 	if v, null := nodetest.ReadInt(ctx, t, f.Site, pair, 2, nodetest.ClusterTemperature, nodetest.AttrMeasured); null || v != 2200 {
 		t.Fatalf("reads %d null=%v, want 2200", v, null)
+	}
+}
+
+// relationInput is the synthetic input with what the lens of a real host states
+// beside it: the core type and the orientation of each relation, by its
+// definition, and the symbol of a fact dimension written as "id=token".
+type relationInput struct {
+	*nodetest.Input
+	core        map[string]graph.CoreType
+	orientation map[string]graph.Orientation
+}
+
+func (in relationInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	result, err := in.Input.RetrieveLens(ctx, ref, request)
+	if err != nil {
+		return result, err
+	}
+	result.Relations, result.Facts = slices.Clone(result.Relations), slices.Clone(result.Facts)
+	for i := range result.Relations {
+		relation := &result.Relations[i]
+		relation.CoreType = in.core[string(relation.Definition.ID)]
+		relation.Orientation = graph.OrientationAsCore
+		if orientation, ok := in.orientation[string(relation.Definition.ID)]; ok {
+			relation.Orientation = orientation
+		}
+	}
+	for i := range result.Facts {
+		fact := &result.Facts[i]
+		for _, dimension := range fact.Key.Dimensions {
+			if id, token, ok := strings.Cut(string(dimension.ID), "="); ok {
+				fact.Key.Dimensions = []semreg.Dimension{{ID: semreg.DefinitionID(id), Value: semreg.Value{
+					Kind: semreg.ValueSymbol, Symbol: &semreg.Symbol{Namespace: semreg.DefinitionID(id), Token: token, Known: true},
+				}}}
+			}
+		}
+	}
+	return result, nil
+}
+
+const (
+	kindPhase     = "resource.phase"
+	kindConnector = "resource.connector"
+)
+
+// newRelationInput knows one containing relation, its inverse form and one
+// relation that contains nothing.
+func newRelationInput() relationInput {
+	return relationInput{
+		Input:       nodetest.NewInput(),
+		core:        map[string]graph.CoreType{"synthetic.contains": graph.CoreContains, "synthetic.part_of": graph.CoreContains, "synthetic.groups": graph.CoreGroups},
+		orientation: map[string]graph.Orientation{"synthetic.part_of": graph.OrientationInverse},
+	}
+}
+
+func phase(id string, kelvin *string) nodetest.Item {
+	item := zoneItem(id, kelvin)
+	item.Kind, item.Component, item.Depth = kindPhase, true, 1
+	return item
+}
+
+// inverterProfile is the complete synthetic temperature profile under the
+// inverter kind, so that one mandatory attribute stands for any measurement.
+func inverterProfile() composition.Profile {
+	for _, profile := range nodetest.Profiles() {
+		if profile.Kind == nodetest.KindZone {
+			profile.Kind = inverterKind
+			return profile
+		}
+	}
+	return composition.Profile{}
+}
+
+func startOn(ctx context.Context, t *testing.T, f *nodetest.Fixture, input relationInput, profiles ...composition.Profile) *node.Bridge {
+	t.Helper()
+	cfg := nodetest.Config(f.Dir)
+	cfg.Input, cfg.Profiles = input, profiles
+	bridge, err := node.NewWith(cfg, f.Launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return bridge
+}
+
+func TestPhaseFactReachesTheEndpointOfItsInverterAndAnUnrelatedPhaseDoesNot(t *testing.T) {
+	f := newFixture(t)
+	ctx := bounded(t)
+	input := newRelationInput()
+	inverter := func(id string) nodetest.Item { return nodetest.Item{ID: id, Kind: inverterKind} }
+	connector := nodetest.Item{ID: "connector-c", Kind: kindConnector, Component: true, Depth: 1}
+	items := func(first string) []nodetest.Item {
+		return []nodetest.Item{
+			inverter("inv-a"), inverter("inv-b"), inverter("inv-c"), inverter("inv-d"),
+			phase("phase-a", text(first)), phase("phase-b", text("29515")), phase("phase-c", text("29615")),
+			phase("phase-loose", text("30015")), phase("phase-grouped", text("30115")), connector,
+		}
+	}
+	relations := []nodetest.Relation{
+		{Definition: "synthetic.contains", From: "inv-a", To: "phase-a"},
+		{Definition: "synthetic.part_of", From: "phase-b", To: "inv-b"},
+		{Definition: "synthetic.contains", From: "inv-c", To: "connector-c"},
+		{Definition: "synthetic.contains", From: "connector-c", To: "phase-c"},
+		{Definition: "synthetic.groups", From: "inv-d", To: "phase-grouped"},
+	}
+	first := items("29415")
+	for i := range first {
+		if first[i].ID == "phase-b" {
+			first[i].Facts = append(first[i].Facts, nodetest.Fact{Element: "synthetic.unnamed"})
+		}
+	}
+	input.Publish(first, relations)
+	bridge := startOn(ctx, t, f, input, inverterProfile())
+	report, err := bridge.Refresh(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var composed [][]string
+	for _, endpoint := range report.Endpoints {
+		composed = append(composed, endpoint.ResourceIDs)
+	}
+	if want := [][]string{{"inv-a", "phase-a"}, {"inv-b", "phase-b"}, {"inv-c", "phase-c"}}; !reflect.DeepEqual(composed, want) {
+		t.Fatalf("endpoints %v, want %v; refused %+v", composed, want, report.Refused)
+	}
+	if got := report.Endpoints[1].Elements; !slices.Equal(got, []string{nodetest.ElementTemperature}) {
+		t.Fatalf("elements %v: a fact no row names left its phase", got)
+	}
+	if want := []string{"synthetic.contains:connector-c>phase-c", "synthetic.contains:inv-c>connector-c"}; !slices.Equal(report.Endpoints[2].RelationKeys, want) {
+		t.Fatalf("relation keys %v, want %v", report.Endpoints[2].RelationKeys, want)
+	}
+	reasons := map[string]string{}
+	for _, refusal := range report.Refused {
+		reasons[refusal.ResourceID] = refusal.Reason
+	}
+	noProfile := "no composition profile for kind " + kindPhase
+	if want := map[string]string{"phase-loose": noProfile, "phase-grouped": noProfile}; !reflect.DeepEqual(reasons, want) {
+		t.Fatalf("refused %v, want %v", reasons, want)
+	}
+	_, pair := f.Commission(ctx)
+	numbers := nodetest.RootNumbers(bridge, "inv-a", "inv-b", "inv-c")
+	read := func(want map[string]int64) {
+		t.Helper()
+		for id, value := range want {
+			if got, null := nodetest.ReadInt(ctx, t, f.Site, pair, numbers[id], nodetest.ClusterTemperature, nodetest.AttrMeasured); null || got != value {
+				t.Errorf("%s reads %d null=%v, want %d", id, got, null, value)
+			}
+		}
+	}
+	read(map[string]int64{"inv-a": 2100, "inv-b": 2200, "inv-c": 2300})
+	input.Publish(items("29715"), relations)
+	if _, err := bridge.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	read(map[string]int64{"inv-a": 2400, "inv-b": 2200, "inv-c": 2300})
+}
+
+func TestOwnFactIsPreferredAndPhasesAreNotSummed(t *testing.T) {
+	f := newFixture(t)
+	ctx := bounded(t)
+	input := newRelationInput()
+	own := zoneItem("inv-own", text("29415"))
+	own.Kind = inverterKind
+	unknown := zoneItem("inv-unknown", nil)
+	unknown.Kind = inverterKind
+	outer, inner := nodetest.Item{ID: "inv-outer", Kind: inverterKind}, zoneItem("zone-inner", text("29915"))
+	input.Publish([]nodetest.Item{
+		own, unknown, {ID: "inv-two", Kind: inverterKind}, outer, inner,
+		phase("phase-own", text("29515")), phase("phase-unknown", text("29515")),
+		phase("phase-one", text("29515")), phase("phase-two", text("29615")), phase("phase-inner", text("29715")),
+	}, []nodetest.Relation{
+		{Definition: "synthetic.contains", From: "inv-own", To: "phase-own"},
+		{Definition: "synthetic.contains", From: "inv-unknown", To: "phase-unknown"},
+		{Definition: "synthetic.contains", From: "inv-two", To: "phase-one"},
+		{Definition: "synthetic.contains", From: "inv-two", To: "phase-two"},
+		{Definition: "synthetic.contains", From: "inv-outer", To: "zone-inner"},
+		{Definition: "synthetic.contains", From: "zone-inner", To: "phase-inner"},
+	})
+	zoneProfile := nodetest.Profiles()[0]
+	bridge := startOn(ctx, t, f, input, inverterProfile(), zoneProfile)
+	report, err := bridge.Refresh(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Endpoints) != 4 {
+		t.Fatalf("endpoints %+v refused %+v", report.Endpoints, report.Refused)
+	}
+	if len(report.Refused) != 0 {
+		t.Fatalf("refused %+v", report.Refused)
+	}
+	_, pair := f.Commission(ctx)
+	numbers := nodetest.RootNumbers(bridge, "inv-own", "inv-unknown", "inv-two", "zone-inner")
+	for id, want := range map[string]struct {
+		value int64
+		null  bool
+	}{"inv-own": {2100, false}, "inv-unknown": {0, true}, "inv-two": {0, true}, "zone-inner": {2600, false}} {
+		got, null := nodetest.ReadInt(ctx, t, f.Site, pair, numbers[id], nodetest.ClusterTemperature, nodetest.AttrMeasured)
+		if null != want.null || (!null && got != want.value) {
+			t.Errorf("%s reads %d null=%v, want %+v", id, got, null, want)
+		}
+	}
+	if _, ok := bridge.Numbers()["inv-outer"]; ok {
+		t.Error("the facts of a phase passed the resource that has its own endpoint")
+	}
+}
+
+func TestAbsentFactIsMissingAndAFactWithoutAValueIsNull(t *testing.T) {
+	f := newFixture(t)
+	ctx := bounded(t)
+	input := newRelationInput()
+	profile := inverterProfile()
+	profile.Attributes = slices.Clone(profile.Attributes)
+	for i := range profile.Attributes {
+		if profile.Attributes[i].Name == "MeasuredValue" {
+			profile.Attributes[i].DimensionValue = "one"
+		}
+	}
+	item := func(id, dimension string, value *semreg.Value) nodetest.Item {
+		return nodetest.Item{ID: id, Kind: inverterKind, Facts: []nodetest.Fact{{Element: nodetest.ElementTemperature, Dimension: dimension, Value: value}}}
+	}
+	input.Publish([]nodetest.Item{
+		item("inv-inexact", dimension+"=one", nodetest.Kelvin("294155", -3)),
+		item("inv-other", dimension+"=two", nodetest.Kelvin("29415", -2)),
+		item("inv-unvalued", dimension+"=one", nil),
+		item("inv-valued", dimension+"=one", nodetest.Kelvin("29415", -2)),
+	}, nil)
+	bridge := startOn(ctx, t, f, input, profile)
+	report, err := bridge.Refresh(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Refused) != 1 || report.Refused[0].ResourceID != "inv-other" || !slices.Equal(report.Refused[0].Missing, []string{"Temperature Measurement.MeasuredValue"}) {
+		t.Fatalf("refused %+v", report.Refused)
+	}
+	want := []node.ValueRefusal{{
+		ResourceID: "inv-inexact", Row: "Temperature Measurement.MeasuredValue", Element: nodetest.ElementTemperature, Reason: node.ErrInexact.Error(),
+	}}
+	if !reflect.DeepEqual(report.Values, want) {
+		t.Fatalf("value refusals %+v", report.Values)
+	}
+	_, pair := f.Commission(ctx)
+	numbers := nodetest.RootNumbers(bridge, "inv-inexact", "inv-unvalued", "inv-valued")
+	for id, wantNull := range map[string]bool{"inv-inexact": true, "inv-unvalued": true, "inv-valued": false} {
+		got, null := nodetest.ReadInt(ctx, t, f.Site, pair, numbers[id], nodetest.ClusterTemperature, nodetest.AttrMeasured)
+		if null != wantNull || (!null && got != 2100) {
+			t.Errorf("%s reads %d null=%v", id, got, null)
+		}
 	}
 }
