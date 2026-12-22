@@ -230,53 +230,60 @@ outstanding.
 ## Thermostat profile
 
 The resource kind `resource.zone` composes as the Thermostat device type
-(`0x0301`, revision 7). The target maps no row for the zone service
-(`thermal.service.zone` is `unsupported`, its subject has no allocated endpoint
-in the target), so the device type follows the composition table of the parent
-issue and is a Hypothesis, not a proven target correspondence. The cluster
-tables are under `targets/clusters/` (`identify`, `thermostat`); the profile is
-`targets/clusters/zone/`.
+(`0x0301`, revision 7). The values, their conversions and the declared values are
+those of the [Matter target](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/targets/matter-1.6.1-v1.md).
+The profile is `targets/clusters/zone/`; the cluster tables it uses are
+`identify`, `groups` and `thermostat`.
 
 | Placement | Device type | Mounted clusters |
 | --- | --- | --- |
-| root | Thermostat `0x0301` | Descriptor; Identify `0x0003` (mandatory); Thermostat `0x0201` (mandatory) |
+| root | Thermostat `0x0301` | Descriptor; Identify `0x0003`; Groups `0x0004`; Thermostat `0x0201` with HEAT |
 
-The device type nests no device type. Groups is conditional on a node-level
-condition that nothing here establishes and is not mounted. Energy Preference,
-Thermostat User Interface Configuration and the Fan Control, Temperature
-Measurement, Relative Humidity Measurement, Occupancy Sensing and Ambient
-Context Sensing clients are optional and not mounted.
+The device type nests no device type. Energy Preference, Thermostat User Interface
+Configuration and the Fan Control, Temperature Measurement, Relative Humidity
+Measurement, Occupancy Sensing and Ambient Context Sensing clients are optional
+and not mounted.
 
-**Mandatory elements.** The target maps no transformed row for the zone kind, so
-nothing is fed from SemReg. Every dynamic mandatory element is `missing` with
-reason `matter.unmapped.v1`: Identify `IdentifyTime` and `IdentifyType`;
-Thermostat `LocalTemperature`, `ControlSequenceOfOperation` and `SystemMode`.
-The Thermostat `FeatureMap` is also missing: at least one of HEAT and COOL is
-required unless AUTO is present, and the device type fixes none. Declared, fixed
-by the data model or the profile: the Descriptor values of the root, every
-`ClusterRevision` and the Identify `FeatureMap` (none). The mandatory Thermostat
-command `SetpointRaiseLower` has no mapped operation, so the profile carries no
-command handler, inverse encoder or writable row.
+**Values.**
 
-**Set points and kelvin.** The thermal pack states the zone set points
-(`thermal.setpoint.temperature_setpoint`, `occupied_heating`, `occupied_cooling`,
-`unoccupied_heating`, `unoccupied_cooling`) in kelvin, 223.15 to 423.15. The
-Thermostat attributes that carry set points use the data model type
-`temperature`, a signed value in hundredths of a degree Celsius. The target
-states no conversion for any of them (all rows are `unknown`), so no encoder, no
-offset and no rounding rule is written; the kelvin-to-Matter conversion stays
-unknown until the target maps a row.
+| Attribute | Element | Without a fact |
+| --- | --- | --- |
+| `LocalTemperature` | `thermal.measurement.air_temperature` | null |
+| `OccupiedHeatingSetpoint` | `thermal.setpoint.occupied_heating`, or `thermal.setpoint.temperature_setpoint` where the zone does not publish it | no endpoint |
+| `AbsMinHeatSetpointLimit`, `AbsMaxHeatSetpointLimit` | `thermal.limit.absolute_minimum_heating_setpoint`, `thermal.limit.absolute_maximum_heating_setpoint` | -50 and 150 degree Celsius |
+| `MinHeatSetpointLimit`, `MaxHeatSetpointLimit` | `thermal.limit.minimum_heating_setpoint`, `thermal.limit.maximum_heating_setpoint` | left out |
+| `SystemMode` | `thermal.mode.zone`: `off` is Off, every other mode is Heat | no endpoint |
+
+A temperature in kelvin becomes hundredths of a degree Celsius, rounded to the
+nearest step and a tie to the even one. A limit that would exclude the published
+setpoint counts as not published.
+
+**Operations.** Each value is checked against what the endpoint shows on the cut
+of the command. A refused value requests no operation and changes no attribute.
+
+| Write or command | Operation |
+| --- | --- |
+| `OccupiedHeatingSetpoint` | `thermal.operation.set_occupied_heating`, or `set_temperature` for the fallback element; outside the reported limits it is refused with `CONSTRAINT_ERROR` |
+| `SetpointRaiseLower` with Heat or Both | the same operation with the observed setpoint plus the amount, up to the reported limit; Cool is refused |
+| `MinHeatSetpointLimit`, `MaxHeatSetpointLimit` | `thermal.operation.set_minimum_heating_setpoint`, `thermal.operation.set_maximum_heating_setpoint` |
+| `SystemMode` | `thermal.operation.set_zone_mode` with `off` for Off and `auto` for Heat; the reported value is accepted without an operation |
+| `ControlSequenceOfOperation` | none; a valid value is accepted and ignored |
+
+A write or command succeeds when SemReg reports the value read back, and the
+attribute then has that value.
+
+**Cooling.** The target maps the cooling setpoint and its limits. This profile
+serves heating only: a zone with both setpoints has HEAT alone, and a zone with
+cooling alone gets no endpoint. [Issue #187](https://github.com/Project-Helianthus/helianthus-matterreg/issues/187)
+adds cooling.
+
+**Several zones.** Two or more thermostats under the Aggregator each carry a
+Common Number tag, numbered from 1 in the order of the resource identities.
 
 **Folds and loss.** The target names no fold for the zone kind; the profile
 declares none. Zone, circuit and room associations are relations the target does
 not adopt (`matter.relation_construct_not_adopted.v1`, identity loss); their
 values stay in SemReg, MCP and GraphQL.
 
-**Unknown in the target.** All room, set point, mode, action, capability and
-operation rows listed above are `unknown`. The zone profile has no entry in the
-accepted composition file yet. A zone with a missing mandatory row gets no
-endpoint and the projection report names the row; declared values do not admit a
-resource that has no admitted live element.
-
-**Level.** Source-side declarations from the pinned data model and the target;
-no hardware run is recorded.
+**Level.** The composition and the operations are shown by the node tests with
+synthetic input. No hardware run is recorded.

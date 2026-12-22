@@ -5,19 +5,27 @@ import (
 	"errors"
 	"fmt"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"thingfabric.dev/go-fabric/cluster/spec"
+	"thingfabric.dev/go-fabric/cluster/spec/thermostat"
+	"thingfabric.dev/go-fabric/cluster/spec/waterheatermode"
 	"thingfabric.dev/go-fabric/contract"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/command"
+	"github.com/Project-Helianthus/helianthus-matterreg/publication"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
 // CommandPorts are the session's ports the command dispatch acts through.
+// Observe reads what the endpoint of a mount shows on a cut; without it a
+// command whose argument depends on that dispatches nothing.
 type CommandPorts struct {
 	Bridge     driver.BridgeID
 	Input      driver.SemanticInput
 	Operations driver.ScopedOperations
+	Observe    func(ctx context.Context, ref graph.CutRef, mount *Mount) (command.Observed, error)
 }
 
 // Command errors; neither carries an Interaction Model status.
@@ -25,15 +33,23 @@ var (
 	ErrUnmapped  = errors.New("node: the attribute has no command row")
 	ErrNoVeto    = errors.New("node: the cluster server takes no write veto")
 	errNoHandler = errors.New("node: the cluster server takes no command handlers")
+	errNotServed = errors.New("node: the resource has no endpoint on the cut")
 )
 
 // mountCommands installs on one cluster server the one write veto and a handler
 // for each request command that has a row. rows are the rows of that part and
-// cluster. Without ports the veto and the handlers dispatch nothing.
-func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []composition.CommandRow, ports *CommandPorts) error {
+// cluster. Without the ports of the mount the veto and the handlers dispatch
+// nothing.
+func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []composition.CommandRow, mount *Mount) error {
 	var dispatcher *command.Dispatcher
-	if ports != nil {
-		dispatcher = command.New(ref, ports.Input, ports.Operations)
+	if ports := mount.ports; ports != nil {
+		var observe command.Observe
+		if ports.Observe != nil {
+			observe = func(ctx context.Context, cut graph.CutRef) (command.Observed, error) {
+				return ports.Observe(ctx, cut, mount)
+			}
+		}
+		dispatcher = command.New(ref, ports.Input, ports.Operations, observe)
 	}
 	byID := make(map[uint32]composition.CommandRow, len(rows))
 	for _, row := range rows {
@@ -44,11 +60,19 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 		return fmt.Errorf("%w: %T", ErrNoVeto, srv)
 	}
 	veto.SetBeforeWrite(func(ctx context.Context, attrID uint32, value any) error {
+		if srv.MatterClusterID() == thermostat.ClusterID && attrID == thermostat.AttrControlSequenceOfOperation {
+			// The server takes a write of any valid value and keeps its own.
+			return nil
+		}
 		row, ok := byID[attrID]
 		if !ok {
 			return ErrUnmapped
 		}
-		return dispatcher.Write(ctx, row, value)
+		if err := dispatcher.Write(ctx, row, value); err != nil {
+			return err
+		}
+		mount.markWritten(row.PartKey, row.ClusterID)
+		return nil
 	})
 	if len(rows) == 0 {
 		return nil
@@ -58,14 +82,103 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 		return fmt.Errorf("%w: %T", errNoHandler, srv)
 	}
 	for _, row := range rows {
-		err := registrar.Handle(row.ElementID, func(ctx context.Context, fields any) (any, error) {
-			return nil, dispatcher.Invoke(ctx, row, fields)
-		})
-		if err != nil && !errors.Is(err, spec.ErrNotAccepted) {
+		handler := func(ctx context.Context, fields any) (any, error) { return nil, dispatcher.Invoke(ctx, row, fields) }
+		if row.ClusterID == waterheatermode.ClusterID && row.ElementID == waterheatermode.CmdChangeToMode {
+			handler = changeToMode(srv, handler)
+		}
+		if err := registrar.Handle(row.ElementID, handler); err != nil && !errors.Is(err, spec.ErrNotAccepted) {
 			return err
 		}
 	}
 	return nil
+}
+
+// changeToMode answers ChangeToMode with its response. A request for the present
+// mode is a success without an operation.
+func changeToMode(srv contract.ClusterServer, change spec.CommandHandler) spec.CommandHandler {
+	return func(ctx context.Context, fields any) (any, error) {
+		request, ok := spec.RequestOf[waterheatermode.ChangeToModeRequest](fields)
+		if current, held := srv.MatterRead(waterheatermode.AttrCurrentMode); ok && held {
+			if n, isNumber := number(current); isNumber && n == int64(request.NewMode) {
+				return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusSuccess}, nil
+			}
+		}
+		_, err := change(ctx, fields)
+		switch {
+		case err == nil:
+			return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusSuccess}, nil
+		case errors.Is(err, command.ErrNotOffered):
+			return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusUnsupportedMode, StatusText: "the mode is not offered"}, nil
+		}
+		return waterheatermode.ChangeToModeResponse{Status: waterheatermode.ModeChangeStatusGenericFailure, StatusText: "the mode was not changed"}, nil
+	}
+}
+
+// observed is what an endpoint shows on one cut.
+type observed struct {
+	facts facts
+	rows  map[string]*partRows
+	plan  plan
+}
+
+// Value implements command.Observed.
+func (o observed) Value(part string, cluster, attribute uint32) (any, bool) {
+	rows, ok := o.rows[part]
+	if !ok {
+		return nil, false
+	}
+	if attribute == attrFeatureMap {
+		return rows.Features[cluster], rows.HasFeatures[cluster]
+	}
+	if value, ok := o.plan.values[Selector{PartRole: part, ClusterID: cluster, AttributeID: attribute}]; ok {
+		return value, value != nil
+	}
+	value, ok := rows.Declared[cluster][attribute]
+	return value, ok
+}
+
+// Published implements command.Observed.
+func (o observed) Published(element string) bool { return o.facts.published(element) }
+
+// Fact implements command.Observed.
+func (o observed) Fact(element string) (semreg.Value, bool) { return o.facts.value(element) }
+
+// observe plans the endpoint of a mount from a cut as Apply does and returns
+// what it would show. It takes no lock of the bridge: a command can run while the
+// bridge is being refreshed.
+func (b *Bridge) observe(ctx context.Context, ref graph.CutRef, mount *Mount) (command.Observed, error) {
+	resources, err := b.readResources(ctx, b.cfg.Input, ref)
+	if err != nil {
+		return nil, err
+	}
+	var live []publication.Live
+	for _, r := range resources {
+		for _, element := range r.Elements {
+			live = append(live, publication.Live{ResourceID: r.ID, Element: element})
+		}
+	}
+	admitted := admittedOf(b.rule.Decide(live))
+	for _, r := range resources {
+		set, ok := admitted[r.ID]
+		if r.ID != mount.Ref || !ok {
+			continue
+		}
+		p, refusal := b.planFrom(r, set, mount.lastServed(), &Report{})
+		if refusal != nil {
+			return nil, fmt.Errorf("%w: %s", errNotServed, refusal.Reason)
+		}
+		out := observed{facts: r.facts, plan: p, rows: map[string]*partRows{}}
+		var walk func(*partRows)
+		walk = func(rows *partRows) {
+			out.rows[rows.Role] = rows
+			for _, child := range rows.Children {
+				walk(child)
+			}
+		}
+		walk(p.rows)
+		return out, nil
+	}
+	return nil, errNotServed
 }
 
 // rowsOf returns the rows of one part and cluster.

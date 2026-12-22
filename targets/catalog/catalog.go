@@ -21,22 +21,26 @@ type device struct {
 	attributes func() []composition.AttributeRow
 	parts      func() []composition.PartSpec
 	folds      func() []composition.Fold
+	commands   func() []composition.CommandRow
 }
 
+func noCommands() []composition.CommandRow { return []composition.CommandRow{} }
+
 var devices = []device{
-	{batterystorage.Kinds, batterystorage.Rows, batterystorage.Parts, batterystorage.Folds},
+	{batterystorage.Kinds, batterystorage.Rows, batterystorage.Parts, batterystorage.Folds, noCommands},
 	{
 		electricalsensor.Kinds,
 		func() []composition.AttributeRow { return composition.FromPilotRows(electricalsensor.Rows()) },
 		func() []composition.PartSpec { return []composition.PartSpec{} },
 		func() []composition.Fold { return composition.FromPilotFolds(electricalsensor.Folds()) },
+		noCommands,
 	},
-	{evse.Kinds, evse.Rows, evse.Parts, evse.Folds},
-	{heatpump.Kinds, heatpump.Rows, heatpump.Parts, heatpump.Folds},
-	{pump.Kinds, pump.Rows, pump.Parts, pump.Folds},
-	{solarpower.Kinds, solarpower.Rows, solarpower.Parts, solarpower.Folds},
-	{waterheater.Kinds, waterheater.Rows, waterheater.Parts, waterheater.Folds},
-	{zone.Kinds, zone.Rows, zone.Parts, zone.Folds},
+	{evse.Kinds, evse.Rows, evse.Parts, evse.Folds, noCommands},
+	{heatpump.Kinds, heatpump.Rows, heatpump.Parts, heatpump.Folds, heatpump.Commands},
+	{pump.Kinds, pump.Rows, pump.Parts, pump.Folds, pump.Commands},
+	{solarpower.Kinds, solarpower.Rows, solarpower.Parts, solarpower.Folds, noCommands},
+	{waterheater.Kinds, waterheater.Rows, waterheater.Parts, waterheater.Folds, waterheater.Commands},
+	{zone.Kinds, zone.Rows, zone.Parts, zone.Folds, zone.Commands},
 }
 
 // Load returns the profiles of all device kinds. A kind named by two packages
@@ -46,7 +50,7 @@ func Load() (composition.Source, error) {
 	for _, d := range devices {
 		for _, kind := range d.kinds() {
 			profiles = append(profiles, composition.Profile{
-				Kind: kind, Attributes: d.attributes(), Commands: []composition.CommandRow{}, Parts: d.parts(), Folds: d.folds(),
+				Kind: kind, Attributes: d.attributes(), Commands: d.commands(), Parts: d.parts(), Folds: d.folds(),
 			})
 		}
 	}

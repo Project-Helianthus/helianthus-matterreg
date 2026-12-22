@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	gfnode "thingfabric.dev/go-fabric/node"
@@ -114,8 +115,13 @@ func rosterOf(profiles []composition.Profile) []publication.Row {
 	var add func(rows []composition.AttributeRow)
 	add = func(rows []composition.AttributeRow) {
 		for _, row := range rows {
-			if row.Origin == composition.OriginSemreg && row.Element != "" {
-				seen[row.Element] = struct{}{}
+			if row.Origin != composition.OriginSemreg {
+				continue
+			}
+			for _, element := range []string{row.Element, row.Fallback} {
+				if element != "" {
+					seen[element] = struct{}{}
+				}
 			}
 		}
 	}
@@ -243,6 +249,7 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 			Lens: "lens.installation_hierarchy", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
 			Direction: graph.DirectionBoth, Depth: 16, PageSize: 50,
 		},
+		Join:     joinedLenses(),
 		Profiles: f.profiles,
 		Roster:   f.roster,
 		Listen:   network.Listen,
@@ -266,6 +273,21 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 		return nil, err
 	}
 	return &instance{cfg: cfg}, nil
+}
+
+// joinedLenses are the lenses that add facts to the resources of the
+// installation hierarchy. lens.thermal serves the energy and hydraulic planes,
+// with the energy facts of the heat generators and the ratings of the pumps.
+// lens.provenance serves the time zone of the unit of a meter, from which the
+// start of the metered day follows.
+func joinedLenses() []graph.LensRequest {
+	request := func(lens semreg.DefinitionID) graph.LensRequest {
+		return graph.LensRequest{
+			Lens: lens, Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+			Direction: graph.DirectionBoth, Depth: 8, PageSize: 50,
+		}
+	}
+	return []graph.LensRequest{request("lens.thermal"), request("lens.provenance")}
 }
 
 // networkOf reads the network options from the claims after the store claim.

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- A controller sees each heating zone as a Thermostat, each hot water circuit as
+  a Water Heater, each pump as a Pump and each heat generator as a Heat Pump, with
+  the values SemReg holds. Two or more devices of one type carry a number tag. The
+  heating setpoints, the setpoint limits of a zone, the operating modes of zones,
+  hot water circuits and pumps, the setpoint raise and lower command, hot water
+  boost, pump on, off and toggle, and the power adjustment of a heat pump reach
+  the device through SemReg operations. A write or command succeeds when SemReg
+  reports the value read back. A refused one requests no operation and changes no
+  attribute. The driver also reads `lens.thermal` and `lens.provenance` from the
+  cut of its installation lens; `node.Config` gains `Join` for them. The Matter
+  target pin moves to the revision that maps these devices, and the ledger of the
+  1.6.1 projection no longer lists their elements as unmapped. Cooling is not
+  served yet.
+
+- `command.New` takes a reader of the values the endpoint shows on the captured
+  cut. The number of an operation argument no longer has trailing zeros, which
+  SemReg refuses: 16 A is `16` with exponent 0, not `16000` with exponent -3.
+
 - The Matter driver uses the composition profile of every mapped device kind.
   The new package `targets/catalog` joins them, one profile per resource kind.
   The driver no longer has a profile for `resource.phase`: the facts of a phase

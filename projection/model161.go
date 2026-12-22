@@ -17,7 +17,7 @@ const (
 	TargetVersion161              semreg.VersionLabel = "1.6.1"
 	MappingRevision161            semreg.Uint64       = "1"
 	DocsSemanticContractPath161                       = "api/v1/targets/matter-1.6.1-v1.json"
-	DocsSemanticContractSHA256161                     = "c44019134a5e7133dfae7dacd10d413c4aead2f97d19a006c5f19964236900f2"
+	DocsSemanticContractSHA256161                     = "0b4ce53e00f5386dfd7776840458d2278433620d4cbbc6c7ff13219206345787"
 )
 
 // Model161 identifies the inspected model composition, independently of the
@@ -63,7 +63,13 @@ func Project161(snapshot semreg.Snapshot, evaluation semreg.EvaluationView) (Res
 	if err != nil {
 		return Result161{}, err
 	}
-	report, err := projection.Project(snapshot, Manifest161(), validated.Report.Requested, validated.Report.Dispositions, nil)
+	requested, dispositions := Ledger161()
+	for i, row := range validated.Report.Dispositions {
+		if row.Kind == projection.ItemFact && row.ItemID == "evse.ac.current" {
+			dispositions[i] = row
+		}
+	}
+	report, err := projection.Project(snapshot, Manifest161(), requested, dispositions, nil)
 	if err != nil {
 		return Result161{}, err
 	}
@@ -95,7 +101,7 @@ func CanonicalJSON161(result Result161) ([]byte, error) {
 	if d.Attributes == nil || len(d.Attributes) > 1 {
 		return nil, errInput
 	}
-	requestedLedger, ledger := Ledger()
+	requestedLedger, ledger := Ledger161()
 	if !reflect.DeepEqual(result.Report.Requested, requestedLedger) || len(result.Report.Dispositions) != len(ledger) {
 		return nil, errInput
 	}
@@ -107,7 +113,7 @@ func CanonicalJSON161(result Result161) ([]byte, error) {
 	for _, row := range result.Report.Dispositions {
 		if row.Kind != projection.ItemFact || row.ItemID != "evse.ac.current" {
 			// The current row is the contract's sole positive mapping; every
-			// other row must equal its unmapped ledger entry.
+			// other row must equal its ledger entry.
 			want, ok := expected[projection.RequestedItem{Kind: row.Kind, ItemID: row.ItemID}]
 			if !ok || !reflect.DeepEqual(row, want) {
 				return nil, errInput

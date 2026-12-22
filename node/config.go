@@ -51,6 +51,9 @@ type Config struct {
 	Input driver.SemanticInput
 	// Lens is the lens request Refresh retrieves for every cut it reads.
 	Lens graph.LensRequest
+	// Join are the lens requests Refresh retrieves besides Lens from the same
+	// cut. They add facts to the resources Lens reaches and no resource.
+	Join []graph.LensRequest
 }
 
 // Configuration errors.

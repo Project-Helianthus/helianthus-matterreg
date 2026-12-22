@@ -6,6 +6,7 @@ package partrows
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
@@ -106,6 +107,68 @@ func (c Cluster) Rows(part string) []composition.AttributeRow {
 		}
 	}
 	return out
+}
+
+// State returns the rows of the cluster at part with the given sources in place
+// of the missing rows of their attributes. A source names its attribute by ID,
+// and the members of an attribute built from fields by Field; the cluster table
+// gives the rest of its identity. A source of an attribute that is not mandatory
+// adds its row. A member is mandatory unless its source says it is nullable.
+func (c Cluster) State(part string, sources ...composition.AttributeRow) []composition.AttributeRow {
+	stated := map[uint32]bool{}
+	for _, source := range sources {
+		stated[source.AttributeID] = true
+	}
+	rows := slices.DeleteFunc(c.Rows(part), func(r composition.AttributeRow) bool { return stated[r.AttributeID] })
+	for _, source := range sources {
+		at := slices.IndexFunc(c.Table.Attributes, func(a clusters.Attribute) bool { return a.ID == source.AttributeID })
+		if at < 0 {
+			panic(fmt.Sprintf("partrows: %s has no attribute 0x%04X", c.Table.Name, source.AttributeID))
+		}
+		a := c.Table.Attributes[at]
+		source.PartKey, source.ClusterID, source.ClusterName, source.Name = part, c.Table.ClusterID, c.Table.Name, a.Name
+		if source.Field == "" {
+			source.MatterType, source.Nullable, source.Mandatory = a.MatterType, a.Nullable, c.Mandatory(a)
+		} else {
+			source.Mandatory = !source.Nullable
+		}
+		rows = append(rows, source)
+	}
+	return rows
+}
+
+// Declared is the source of an attribute whose value the target declares.
+func Declared(attribute uint32, value any) composition.AttributeRow {
+	return composition.AttributeRow{AttributeID: attribute, Origin: composition.OriginDeclared, Declared: value, Detail: "declared by the target"}
+}
+
+// Codes returns the Matter value of each symbol of an element, given by the last
+// part of its name.
+func Codes(element string, codes map[string]uint64) map[string]uint64 {
+	out := make(map[string]uint64, len(codes))
+	for symbol, code := range codes {
+		out[element+"."+symbol] = code
+	}
+	return out
+}
+
+// Ordinal is the TagList row of an endpoint that is told apart from the others
+// of its device type under one parent by its number.
+func Ordinal(part string) composition.AttributeRow {
+	return composition.AttributeRow{
+		PartKey: part, ClusterID: 0x001D, ClusterName: "Descriptor", AttributeID: 0x0004, Name: "TagList", MatterType: "list",
+		Origin: composition.OriginOrdinal, Declared: 7, Detail: "the number of the endpoint, where its device type occurs twice or more",
+	}
+}
+
+// Tagged returns the Descriptor rows with the tags the target declares.
+func Tagged(rows []composition.AttributeRow, tags ...any) []composition.AttributeRow {
+	for i := range rows {
+		if rows[i].AttributeID == 0x0004 {
+			rows[i].Origin, rows[i].Reason, rows[i].Declared, rows[i].Detail = composition.OriginDeclared, "", tags, "declared by the target"
+		}
+	}
+	return rows
 }
 
 // Descriptor returns the Descriptor rows of a part. Descriptor is supplied by

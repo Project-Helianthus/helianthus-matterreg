@@ -25,10 +25,29 @@ const (
 	// OriginFields marks a list or structure attribute whose value is built
 	// from the rows of the same attribute that name a Field.
 	OriginFields = "fields"
+	// OriginFeatures marks a FeatureMap whose bits follow the row's Features.
+	OriginFeatures = "features"
+	// OriginEndpoints marks a list of endpoint numbers: the root endpoint of the
+	// resource and all its parts, with the numbers the node allocated.
+	OriginEndpoints = "endpoints"
+	// OriginOrdinal marks a TagList that numbers the endpoints of one device type.
+	// Declared is the tag namespace. A single endpoint carries no tag.
+	OriginOrdinal = "ordinal"
 )
+
+// AbsentNull is the Absent value of a nullable attribute that is null where the
+// resource publishes no fact for it.
+const AbsentNull = "null"
 
 // CommandRow is one mapped attribute or request command.
 // PartKey is empty for the root endpoint.
+//
+// Argument is the fact the operation sets. Fallback is the operation that takes
+// its place where the resource publishes no such fact. Symbol is the symbol a
+// command without a value requests. Symbols gives the symbols of each Matter
+// value; the first one that the resource lists in Choices is requested, and
+// without Choices the first one. Needs gives the FeatureMap bits of which a
+// Matter value needs one.
 type CommandRow struct {
 	PartKey        string
 	ClusterID      uint32
@@ -36,6 +55,66 @@ type CommandRow struct {
 	Operation      string
 	Capability     string
 	InverseEncoder string
+
+	Argument string
+	Fallback *OperationRef
+	Symbol   string
+	Symbols  map[uint64][]string
+	Choices  string
+	Needs    map[uint64]uint32
+}
+
+// OperationRef is one operation, its capability and its argument.
+type OperationRef struct {
+	Operation  string
+	Capability string
+	Argument   string
+}
+
+// Qualifier is a dimension a fact key must carry and its value: the token of a
+// symbol or the decimal text of an integer.
+type Qualifier struct{ Dimension, Value string }
+
+// Range bounds an encoded value, both ends included.
+type Range struct{ Minimum, Maximum int64 }
+
+// FeatureRule sets the bits of Mask where the resource publishes one of the
+// Elements, or where one of the attributes of the same cluster has one of the
+// values given for it.
+type FeatureRule struct {
+	Mask     uint32
+	Elements []string
+	Values   []AttributeValues
+}
+
+// AttributeValues names an attribute of the same cluster and some of its values.
+type AttributeValues struct {
+	AttributeID uint32
+	Values      []uint64
+}
+
+// Limit says that the row is a limit of the attribute Of of the same cluster. A
+// limit that would exclude that value counts as not published.
+type Limit struct {
+	Of    uint32
+	Upper bool
+}
+
+// Record selects one of several records of a resource, told apart by the
+// Dimension: the one whose fact Element has the encoded value of the attribute
+// Equals of the same cluster. With no such record, or with more than one, the
+// row counts as not published.
+type Record struct {
+	Dimension string
+	Element   string
+	Equals    uint32
+}
+
+// Entry is one entry of a list built from a symbol set. It is in the list where
+// the set holds one of the Symbols.
+type Entry struct {
+	Symbols []string
+	Value   any
 }
 
 // ServerRow is one cluster served at a part.
@@ -56,6 +135,27 @@ type ServerRow struct {
 // DimensionValue, when set, is the token of the symbol the fact's Dimension
 // must carry. Symbols gives the Matter value of each symbol of an enumeration
 // by the symbol's full name, its namespace and token joined by a dot.
+//
+// A row from SemReg can also state:
+//   - Own: only a fact of the resource itself feeds the row, never one of a
+//     resource it contains.
+//   - Fallback: the element that feeds the row where the resource publishes no
+//     fact of Element.
+//   - Qualifiers: further dimensions the fact key must carry.
+//   - Round: the value is taken to the nearest step, a tie to the even one, and
+//     refused outside these bounds. Without it only an exact value is encoded.
+//   - Declared: the value that stands in where the resource publishes no fact.
+//   - Absent: AbsentNull makes the attribute null in that case.
+//   - WithFeature: the attribute is served only with one of these FeatureMap bits.
+//   - Limit and Record: see the types.
+//   - Choices: the element whose symbol set must hold the symbol of the fact.
+//   - Entries and Minimum: the list entries of a symbol set and how many it needs.
+//   - Each and Maximum: the row is a member of a list with one entry for each
+//     value of the dimension Each, in ascending order, and at most Maximum. The
+//     Field then has "[]" in place of an index. An entry needs all its members.
+//   - Zone: the element that names the time zone of the meter of the resource.
+//
+// A row of OriginFeatures needs one of the bits of Require.
 type AttributeRow struct {
 	PartKey     string
 	ClusterID   uint32
@@ -78,6 +178,23 @@ type AttributeRow struct {
 
 	DimensionValue string
 	Symbols        map[string]uint64
+
+	Own         bool
+	Fallback    string
+	Qualifiers  []Qualifier
+	Round       *Range
+	Absent      string
+	WithFeature uint32
+	Limit       *Limit
+	Record      *Record
+	Choices     string
+	Entries     []Entry
+	Minimum     int
+	Each        string
+	Maximum     int
+	Zone        string
+	Features    []FeatureRule
+	Require     uint32
 }
 
 // ReportName names a missing mandatory row.
@@ -278,10 +395,31 @@ func cloneProfile(profile Profile) Profile {
 	out := profile
 	out.Document = append([]byte(nil), profile.Document...)
 	out.Attributes = cloneAttributes(profile.Attributes)
-	out.Commands = append([]CommandRow(nil), profile.Commands...)
+	out.Commands = cloneCommands(profile.Commands)
 	out.Parts = cloneParts(profile.Parts)
 	out.Folds = cloneFolds(profile.Folds)
 	return out
+}
+
+func cloneCommands(rows []CommandRow) []CommandRow {
+	out := append([]CommandRow(nil), rows...)
+	for i := range out {
+		out[i].Fallback = clonePointer(rows[i].Fallback)
+		out[i].Needs = maps.Clone(rows[i].Needs)
+		out[i].Symbols = maps.Clone(rows[i].Symbols)
+		for value, symbols := range out[i].Symbols {
+			out[i].Symbols[value] = slices.Clone(symbols)
+		}
+	}
+	return out
+}
+
+func clonePointer[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	out := *p
+	return &out
 }
 
 func cloneAttributes(rows []AttributeRow) []AttributeRow {
@@ -289,6 +427,23 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 	for i := range out {
 		out[i].Declared = cloneValue(rows[i].Declared)
 		out[i].Symbols = maps.Clone(rows[i].Symbols)
+		out[i].Qualifiers = slices.Clone(rows[i].Qualifiers)
+		out[i].Round = clonePointer(rows[i].Round)
+		out[i].Limit = clonePointer(rows[i].Limit)
+		out[i].Record = clonePointer(rows[i].Record)
+		out[i].Entries = slices.Clone(rows[i].Entries)
+		for j := range out[i].Entries {
+			out[i].Entries[j].Symbols = slices.Clone(rows[i].Entries[j].Symbols)
+			out[i].Entries[j].Value = cloneValue(rows[i].Entries[j].Value)
+		}
+		out[i].Features = slices.Clone(rows[i].Features)
+		for j := range out[i].Features {
+			out[i].Features[j].Elements = slices.Clone(rows[i].Features[j].Elements)
+			out[i].Features[j].Values = slices.Clone(rows[i].Features[j].Values)
+			for k := range out[i].Features[j].Values {
+				out[i].Features[j].Values[k].Values = slices.Clone(rows[i].Features[j].Values[k].Values)
+			}
+		}
 	}
 	return out
 }

@@ -53,18 +53,26 @@ type partRows struct {
 	HasFeatures  map[uint32]bool
 	Declared     map[uint32]map[uint32]any
 	Tags         []device.SemanticTag
-	Dynamic      []dynamicRow
-	Missing      []string
-	Rows         []string
-	Children     []*partRows
+	// TagNamespace is the namespace of the number that tells the endpoint from
+	// the others of its device type; HasOrdinal says that the part has one.
+	TagNamespace uint8
+	HasOrdinal   bool
+	// Numbered are the attributes that list the endpoint numbers of the resource.
+	Numbered []Selector
+	Dynamic  []dynamicRow
+	Missing  []string
+	Rows     []string
+	Children []*partRows
 }
 
 // dynamicRow is one attribute whose value can change. Fields holds the member
-// rows of an attribute built from its fields and is nil for any other.
+// rows of an attribute built from its fields and is nil for any other. Absent
+// says that no fact states it: its declared value or null stands in.
 type dynamicRow struct {
 	Selector
 	Row    composition.AttributeRow
 	Fields []composition.AttributeRow
+	Absent bool
 }
 
 // fed reports whether an admitted fact states a row.
@@ -75,21 +83,25 @@ func classify(profile composition.Profile, admitted map[string]struct{}) (*partR
 	return classifyFed(profile, func(_ Selector, element string) bool {
 		_, ok := admitted[element]
 		return ok
-	})
+	}, nothingKnown)
 }
 
-func classifyFed(profile composition.Profile, admitted fed) (*partRows, error) {
+func nothingKnown(Selector) (any, bool) { return nil, false }
+
+// classifyFed classifies the rows of the profile. known returns the present
+// value of an attribute, from which the features of a cluster can follow.
+func classifyFed(profile composition.Profile, admitted fed, known func(Selector) (any, bool)) (*partRows, error) {
 	root := &partRows{}
 	typeID, servers, err := rootIdentity(profile.Attributes)
 	if err != nil {
 		return nil, err
 	}
 	root.DeviceTypeID = typeID
-	if err := fill(root, servers, profile.Attributes, admitted); err != nil {
+	if err := fill(root, servers, profile.Attributes, admitted, known); err != nil {
 		return nil, err
 	}
 	for _, part := range profile.Parts {
-		child, err := classifyPart(part, admitted)
+		child, err := classifyPart(part, admitted, known)
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +110,7 @@ func classifyFed(profile composition.Profile, admitted fed) (*partRows, error) {
 	return root, nil
 }
 
-func classifyPart(part composition.PartSpec, admitted fed) (*partRows, error) {
+func classifyPart(part composition.PartSpec, admitted fed, known func(Selector) (any, bool)) (*partRows, error) {
 	if part.Count > 1 {
 		return nil, fmt.Errorf("part %s is repeated %d times and the profile states no source-backed role for a repeat", part.Role, part.Count)
 	}
@@ -107,11 +119,11 @@ func classifyPart(part composition.PartSpec, admitted fed) (*partRows, error) {
 	for _, server := range part.Servers {
 		servers = append(servers, server.ClusterID)
 	}
-	if err := fill(node, servers, part.Attributes, admitted); err != nil {
+	if err := fill(node, servers, part.Attributes, admitted, known); err != nil {
 		return nil, err
 	}
 	for _, child := range part.Children {
-		c, err := classifyPart(child, admitted)
+		c, err := classifyPart(child, admitted, known)
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +187,7 @@ func parseID(v any) (uint32, error) {
 	}
 }
 
-func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitted fed) error {
+func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitted fed, known func(Selector) (any, bool)) error {
 	p.Features = map[uint32]uint32{}
 	p.HasFeatures = map[uint32]bool{}
 	p.Declared = map[uint32]map[uint32]any{}
@@ -192,6 +204,13 @@ func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitt
 		} else if row.Origin == composition.OriginFields {
 			composed[selector] = true
 		}
+		if row.Origin == composition.OriginFeatures {
+			features := featuresOf(p.Role, row, admitted, known)
+			p.Features[row.ClusterID], p.HasFeatures[row.ClusterID] = features, true
+			if features&row.Require == 0 {
+				p.Missing = append(p.Missing, row.ReportName())
+			}
+		}
 	}
 	for _, row := range rows {
 		if row.ClusterID == clusterDescriptor && row.AttributeID == attrTagList {
@@ -204,6 +223,9 @@ func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitt
 			continue
 		}
 		clusters[row.ClusterID] = struct{}{}
+		if row.WithFeature != 0 && p.Features[row.ClusterID]&row.WithFeature == 0 {
+			continue
+		}
 		if row.Mandatory || row.Origin != composition.OriginMissing {
 			p.Rows = append(p.Rows, row.ReportName())
 		}
@@ -232,8 +254,18 @@ func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitt
 }
 
 // placeTags reads the semantic tags of the part, which its Descriptor serves
-// from the moment it is composed. Only a declared value can state them.
+// from the moment it is composed. Only a declared value can state them. The
+// number of the endpoint among those of its device type is given once all
+// endpoints are known.
 func placeTags(p *partRows, row composition.AttributeRow) error {
+	if row.Origin == composition.OriginOrdinal {
+		namespace, err := toUint(row.Declared)
+		if err != nil || namespace > math.MaxUint8 {
+			return fmt.Errorf("%s declares an invalid tag namespace", row.ReportName())
+		}
+		p.TagNamespace, p.HasOrdinal = uint8(namespace), true
+		return nil
+	}
 	if row.Origin != composition.OriginDeclared {
 		if row.Mandatory {
 			p.Missing = append(p.Missing, row.ReportName())
@@ -261,7 +293,7 @@ func placeFields(p *partRows, row composition.AttributeRow, fields []composition
 	}
 	dynamic := dynamicRow{Selector: Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}, Row: row}
 	var missing []string
-	for _, field := range fields {
+	for _, field := range wholeLists(fields) {
 		selector := dynamic.Selector
 		selector.Field = field.Field
 		switch {
@@ -275,12 +307,34 @@ func placeFields(p *partRows, row composition.AttributeRow, fields []composition
 	switch {
 	case len(missing) == 0 && len(dynamic.Fields) > 0:
 		p.Dynamic = append(p.Dynamic, dynamic)
+	case row.Absent == composition.AbsentNull:
+		dynamic.Fields, dynamic.Absent = nil, true
+		p.Dynamic = append(p.Dynamic, dynamic)
 	case row.Mandatory && len(missing) == 0:
 		p.Missing = append(p.Missing, row.ReportName())
 	case row.Mandatory:
 		p.Missing = append(p.Missing, missing...)
 	}
 	return nil
+}
+
+// wholeLists puts one field row, the list itself, in place of the rows that are
+// members of a list with one entry per dimension value.
+func wholeLists(fields []composition.AttributeRow) []composition.AttributeRow {
+	var out []composition.AttributeRow
+	seen := map[string]bool{}
+	for _, field := range fields {
+		if field.Each != "" {
+			list, _ := listMember(field)
+			if seen[list] {
+				continue
+			}
+			seen[list] = true
+			field.Field = list
+		}
+		out = append(out, field)
+	}
+	return out
 }
 
 func place(p *partRows, row composition.AttributeRow, admitted fed) error {
@@ -300,9 +354,12 @@ func place(p *partRows, row composition.AttributeRow, admitted fed) error {
 			p.Features[row.ClusterID], p.HasFeatures[row.ClusterID] = uint32(features), true
 			return nil
 		}
-		value, err := convertRow(row, row.Declared)
-		if err != nil {
-			return fmt.Errorf("%s: %w", row.ReportName(), err)
+		var value any // null
+		if row.Declared != nil || !row.Nullable {
+			var err error
+			if value, err = convertRow(row, row.Declared); err != nil {
+				return fmt.Errorf("%s: %w", row.ReportName(), err)
+			}
 		}
 		if p.Declared[row.ClusterID] == nil {
 			p.Declared[row.ClusterID] = map[uint32]any{}
@@ -313,13 +370,25 @@ func place(p *partRows, row composition.AttributeRow, admitted fed) error {
 			return nil
 		}
 		selector := Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}
-		if !admitted(selector, row.Element) {
-			if row.Mandatory {
-				p.Missing = append(p.Missing, row.ReportName())
-			}
-			return nil
+		sourced := admitted(selector, row.Element) || (row.Fallback != "" && admitted(selector, row.Fallback))
+		switch {
+		case sourced, row.Declared != nil, row.Absent == composition.AbsentNull:
+			p.Dynamic = append(p.Dynamic, dynamicRow{Selector: selector, Row: row, Absent: !sourced})
+		case row.Mandatory:
+			p.Missing = append(p.Missing, row.ReportName())
 		}
-		p.Dynamic = append(p.Dynamic, dynamicRow{Selector: selector, Row: row})
+	case composition.OriginFeatures:
+	case composition.OriginEndpoints:
+		// The numbers are allocated when the endpoint joins the node.
+		value, err := modelValue(row.ClusterID, row.AttributeID, []any{})
+		if err != nil {
+			return fmt.Errorf("%s: %w", row.ReportName(), err)
+		}
+		if p.Declared[row.ClusterID] == nil {
+			p.Declared[row.ClusterID] = map[uint32]any{}
+		}
+		p.Declared[row.ClusterID][row.AttributeID] = value
+		p.Numbered = append(p.Numbered, Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID})
 	default:
 		if row.Mandatory {
 			p.Missing = append(p.Missing, row.ReportName())
@@ -355,6 +424,13 @@ type typed struct{ value any }
 // resolve returns the SDK Go value of one attribute from the values of its
 // resource. It reports false when the resource states no usable value for it.
 func resolve(row dynamicRow, values map[Selector]Value) (any, bool, error) {
+	if row.Absent {
+		if row.Row.Declared == nil {
+			return nil, false, nil
+		}
+		v, err := convertRow(row.Row, row.Row.Declared)
+		return v, err == nil, err
+	}
 	if row.Fields == nil {
 		value, ok := values[row.Selector]
 		if !ok {

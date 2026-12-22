@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/node/nodetest"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/catalog"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
 type session struct {
@@ -223,9 +225,28 @@ func TestStartTakesTheSessionInputAndStopClosesIt(t *testing.T) {
 	}
 }
 
+// The roster names the element of every row and its fallback once. Mutation
+// caught: a fallback left out, so that the publication rule withholds the fact
+// of a zone that publishes no other heating setpoint.
+func TestTheRosterNamesTheFallbackOfARow(t *testing.T) {
+	row := composition.AttributeRow{Origin: composition.OriginSemreg, Element: "a.first", Fallback: "a.second"}
+	declared := composition.AttributeRow{Origin: composition.OriginDeclared, Element: "a.third"}
+	inner := composition.AttributeRow{Origin: composition.OriginSemreg, Element: "a.second", Fallback: "a.fourth"}
+	var got []string
+	for _, item := range rosterOf([]composition.Profile{{
+		Attributes: []composition.AttributeRow{row, declared},
+		Parts:      []composition.PartSpec{{Role: "part", Attributes: []composition.AttributeRow{inner}}},
+	}}) {
+		got = append(got, item.Element)
+	}
+	if want := []string{"a.first", "a.fourth", "a.second"}; !slices.Equal(got, want) {
+		t.Fatalf("roster %v, want %v", got, want)
+	}
+}
+
 // TestFactoryUsesTheProfileOfEveryDeviceKind publishes one resource of each
-// catalog kind with one mapped fact. None is complete yet, so each is refused by
-// its missing rows and none for want of a profile.
+// catalog kind with one mapped fact. None is complete with that fact alone, so
+// each is refused by its missing rows and none for want of a profile.
 func TestFactoryUsesTheProfileOfEveryDeviceKind(t *testing.T) {
 	source, err := catalog.Load()
 	if err != nil {

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "accepted_runtime_composition_profile_sha256": "31f24fa8c111bba536361b7651a9575043704e77f888a45e7eaf11d1c3546169",
+  "accepted_runtime_composition_profile_sha256": "e9ce92a5336795103ec22a797760e0cb8ef45229a937103c37f1ac34f8877fa4",
   "sdk": {
     "provider": "go-fabric",
     "module": "thingfabric.dev/go-fabric",
@@ -14,7 +14,7 @@
   "mapping": {
     "repository": "https://github.com/Project-Helianthus/helianthus-docs-semantic.git",
     "path": "api/v1/targets/matter-1.6.1-v1.json",
-    "sha256": "c44019134a5e7133dfae7dacd10d413c4aead2f97d19a006c5f19964236900f2"
+    "sha256": "0b4ce53e00f5386dfd7776840458d2278433620d4cbbc6c7ff13219206345787"
   },
   "target": {
     "device_type": {

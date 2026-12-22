@@ -2,6 +2,7 @@ package driver
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -42,11 +43,21 @@ func TestFactoryLensReadsAnEmptySemRegSite(t *testing.T) {
 		EvaluatedAt:       semreg.TimePoint{UnixNanoseconds: "130", ClockID: "clock.utc", UncertaintyNS: "0"},
 		EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: "clock:cut", Nanoseconds: "20"},
 	}
-	lens, err := graph.RetrieveLens(store, catalog, configured.(*instance).cfg.Lens, evaluation)
-	if err != nil {
-		t.Fatal(err)
+	cfg := configured.(*instance).cfg
+	names := []string{string(cfg.Lens.Lens)}
+	for _, request := range append([]graph.LensRequest{cfg.Lens}, cfg.Join...) {
+		lens, err := graph.RetrieveLens(store, catalog, request, evaluation)
+		if err != nil {
+			t.Fatalf("%s: %v", request.Lens, err)
+		}
+		if len(lens.Resources) != 0 {
+			t.Fatalf("%s: empty site returned %d resources", request.Lens, len(lens.Resources))
+		}
 	}
-	if len(lens.Resources) != 0 {
-		t.Fatalf("empty site returned %d resources", len(lens.Resources))
+	for _, request := range cfg.Join {
+		names = append(names, string(request.Lens))
+	}
+	if want := []string{"lens.installation_hierarchy", "lens.thermal", "lens.provenance"}; !slices.Equal(names, want) {
+		t.Fatalf("lenses %v, want %v", names, want)
 	}
 }

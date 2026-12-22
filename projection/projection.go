@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"sort"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -133,6 +134,88 @@ func Ledger() ([]projection.RequestedItem, []projection.ProjectionDisposition) {
 				Reversible:  false,
 			}},
 		}
+	}
+	return requested, dispositions
+}
+
+// mapped161 holds the facts and operations of the requested packs, besides
+// evse.ac.current, that the Matter 1.6.1 target maps.
+var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
+	projection.ItemFact: {
+		"thermal.dhw.boost_state",
+		"thermal.dhw.heat_demand",
+		"thermal.dhw.heater_types",
+		"thermal.dhw.setpoint_temperature_maximum",
+		"thermal.dhw.setpoint_temperature_minimum",
+		"thermal.energy.electrical_consumed",
+		"thermal.limit.absolute_maximum_cooling_setpoint",
+		"thermal.limit.absolute_maximum_heating_setpoint",
+		"thermal.limit.absolute_minimum_cooling_setpoint",
+		"thermal.limit.absolute_minimum_heating_setpoint",
+		"thermal.limit.maximum_cooling_setpoint",
+		"thermal.limit.maximum_heating_setpoint",
+		"thermal.limit.minimum_cooling_setpoint",
+		"thermal.limit.minimum_heating_setpoint",
+		"thermal.measurement.air_temperature",
+		"thermal.measurement.dhw_temperature",
+		"thermal.measurement.electrical_power",
+		"thermal.measurement.pump_capacity",
+		"thermal.mode.dhw",
+		"thermal.mode.dhw_supported",
+		"thermal.mode.pump_effective_control",
+		"thermal.mode.pump_effective_operation",
+		"thermal.mode.pump_operation",
+		"thermal.mode.zone",
+		"thermal.nameplate.pump_maximum_compensated_pressure",
+		"thermal.nameplate.pump_maximum_constant_flow",
+		"thermal.nameplate.pump_maximum_constant_pressure",
+		"thermal.nameplate.pump_maximum_constant_speed",
+		"thermal.nameplate.pump_maximum_constant_temperature",
+		"thermal.nameplate.pump_maximum_flow",
+		"thermal.nameplate.pump_maximum_pressure",
+		"thermal.nameplate.pump_maximum_speed",
+		"thermal.nameplate.pump_minimum_compensated_pressure",
+		"thermal.nameplate.pump_minimum_constant_flow",
+		"thermal.nameplate.pump_minimum_constant_pressure",
+		"thermal.nameplate.pump_minimum_constant_speed",
+		"thermal.nameplate.pump_minimum_constant_temperature",
+		"thermal.setpoint.dhw_temperature_setpoint",
+		"thermal.setpoint.occupied_cooling",
+		"thermal.setpoint.occupied_heating",
+		"thermal.setpoint.temperature_setpoint",
+		"thermal.status.pump_running",
+	},
+	projection.ItemOperation: {
+		"thermal.operation.set_dhw_boost",
+		"thermal.operation.set_dhw_mode",
+		"thermal.operation.set_dhw_temperature",
+		"thermal.operation.set_maximum_cooling_setpoint",
+		"thermal.operation.set_maximum_heating_setpoint",
+		"thermal.operation.set_minimum_cooling_setpoint",
+		"thermal.operation.set_minimum_heating_setpoint",
+		"thermal.operation.set_occupied_cooling",
+		"thermal.operation.set_occupied_heating",
+		"thermal.operation.set_pump_operation_mode",
+		"thermal.operation.set_pump_running",
+		"thermal.operation.set_temperature",
+		"thermal.operation.set_zone_mode",
+	},
+}
+
+// Ledger161 is the ledger of the Matter 1.6.1 target. An item the target maps
+// is withheld here with the target's reason: the endpoint profiles carry it,
+// and the document of this projection holds the EVSE current alone. Every
+// other row is the row of Ledger.
+func Ledger161() ([]projection.RequestedItem, []projection.ProjectionDisposition) {
+	requested, dispositions := Ledger()
+	for i, item := range requested {
+		if !slices.Contains(mapped161[item.Kind], item.ItemID) {
+			continue
+		}
+		reason := semreg.DefinitionID("matter.cited_conversion.v1")
+		dispositions[i].Outcome = projection.ProjectionWithheld
+		dispositions[i].Reason = &reason
+		dispositions[i].Loss[0].Description = "the endpoint profiles carry the item; this document does not"
 	}
 	return requested, dispositions
 }

@@ -2,6 +2,7 @@ package heatpump
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/partrows"
@@ -23,49 +24,73 @@ func allRows() []composition.AttributeRow {
 	return rows
 }
 
-func checkMandatory(t *testing.T, missing []key, declared map[key]any) {
+// checkRows compares every row of the profile, without the Descriptor, with its
+// source: the declared value, or the element and encoder it is fed by. No row
+// is missing.
+func checkRows(t *testing.T, declared map[key]any, fed map[key]string) {
 	t.Helper()
-	got := map[key]composition.AttributeRow{}
+	got := map[key]bool{}
 	for _, r := range allRows() {
-		if !r.Mandatory {
-			continue
-		}
 		k := key{r.PartKey, r.ClusterID, r.AttributeID, r.Field}
-		if _, dup := got[k]; dup {
+		if got[k] {
 			t.Fatalf("duplicate row %v", k)
 		}
-		got[k] = r
-		if r.Origin == composition.OriginSemreg {
-			t.Fatalf("%s is fed from SemReg though the target maps no mandatory row for this kind", r.ReportName())
-		}
-		if r.Origin == composition.OriginMissing && (r.Reason != partrows.UnmappedReason || r.Declared != nil) {
-			t.Fatalf("%s missing without the target's reason or with a value", r.ReportName())
-		}
-	}
-	if len(got) != len(missing)+len(declared) {
-		t.Fatalf("%d rows, want %d", len(got), len(missing)+len(declared))
-	}
-	for _, k := range missing {
-		if got[k].Origin != composition.OriginMissing {
-			t.Fatalf("%v is %q", k, got[k].Origin)
-		}
-	}
-	for k, v := range declared {
-		if got[k].Origin != composition.OriginDeclared || !reflect.DeepEqual(got[k].Declared, v) {
-			t.Fatalf("%v is %q %v, want %v", k, got[k].Origin, got[k].Declared, v)
+		got[k] = true
+		value, isDeclared := declared[k]
+		source, isFed := fed[k]
+		switch r.Origin {
+		case composition.OriginDeclared:
+			if !isDeclared || !reflect.DeepEqual(r.Declared, value) {
+				t.Fatalf("%s declares %#v, want %#v", r.ReportName(), r.Declared, value)
+			}
+		case composition.OriginSemreg:
+			if !isFed || r.Element+" "+r.Encoder != source {
+				t.Fatalf("%s is fed by %s %s, want %s", r.ReportName(), r.Element, r.Encoder, source)
+			}
+		default:
+			if !isFed || r.Origin != source {
+				t.Fatalf("%s has the source %q, want %q", r.ReportName(), r.Origin, source)
+			}
 		}
 	}
-	if len(MissingRows()) != len(missing) {
-		t.Fatalf("%d missing names, want %d", len(MissingRows()), len(missing))
+	if len(got) != len(declared)+len(fed) {
+		t.Fatalf("%d rows, want %d", len(got), len(declared)+len(fed))
+	}
+	if missing := MissingRows(); len(missing) != 0 {
+		t.Fatalf("missing %v", missing)
 	}
 }
 
-func TestNothingIsMappedOrWritableAndNoFoldIsNamed(t *testing.T) {
-	for _, r := range allRows() {
-		if r.Origin == composition.OriginSemreg || r.Encoder != "" || r.Element != "" || r.Dimension != "" {
-			t.Fatalf("%s carries a mapping though the target maps no row for this kind", r.ReportName())
+type element struct {
+	part        string
+	cluster, id uint32
+}
+
+// checkCommands compares the operation, its capability, its argument and its
+// inverse encoder of every command row.
+func checkCommands(t *testing.T, want map[element]string) {
+	t.Helper()
+	got := map[element]string{}
+	for _, c := range Commands() {
+		k := element{c.PartKey, c.ClusterID, c.ElementID}
+		row := c.Operation + " " + c.Argument + " " + c.InverseEncoder
+		if c.Symbol != "" {
+			row += " " + c.Symbol
 		}
+		if c.Capability != strings.Replace(c.Operation, ".operation.", ".capability.", 1) {
+			t.Fatalf("%v needs the capability %s", k, c.Capability)
+		}
+		if _, dup := got[k]; dup {
+			t.Fatalf("duplicate command %v", k)
+		}
+		got[k] = row
 	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("commands %v, want %v", got, want)
+	}
+}
+
+func TestNoFoldIsNamed(t *testing.T) {
 	if len(Folds()) != 0 {
 		t.Fatalf("the target names no fold for this kind: %#v", Folds())
 	}
@@ -108,16 +133,6 @@ func rootTree(t *testing.T) map[string]string {
 	out := map[string]string{}
 	for _, r := range Requirements() {
 		out[r.Element+":"+r.Name] = r.Conformance
-	}
-	return out
-}
-
-var accuracy = []string{"MeasurementType", "Measured", "MinMeasuredValue", "MaxMeasuredValue", "AccuracyRanges", "RangeMin", "RangeMax"}
-
-func withAccuracy(part string, cluster, attribute uint32) []key {
-	out := []key{{part, cluster, attribute, ""}}
-	for _, f := range accuracy {
-		out = append(out, key{part, cluster, attribute, f})
 	}
 	return out
 }
@@ -216,39 +231,100 @@ func TestPartGeometryMatchesRequirements(t *testing.T) {
 	}
 }
 
-func TestMandatoryRowsHaveASource(t *testing.T) {
-	missing := []key{
-		{RolePowerSource, 0x001D, 0x0004, ""},
-		{RolePowerSource, 0x002F, 0x0000, ""}, {RolePowerSource, 0x002F, 0x0001, ""}, {RolePowerSource, 0x002F, 0x0002, ""},
-		{RolePowerSource, 0x002F, 0x0005, ""}, {RolePowerSource, 0x002F, 0x001F, ""},
-		{RoleDeviceEnergyMgmt, 0x0098, 0x0000, ""}, {RoleDeviceEnergyMgmt, 0x0098, 0x0001, ""}, {RoleDeviceEnergyMgmt, 0x0098, 0x0002, ""},
-		{RoleDeviceEnergyMgmt, 0x0098, 0x0003, ""}, {RoleDeviceEnergyMgmt, 0x0098, 0x0004, ""}, {RoleDeviceEnergyMgmt, 0x0098, 0x0005, ""},
-		{RoleDeviceEnergyMgmt, 0x0098, 0x0007, ""},
-		{RoleElectricalSensor, 0x0090, 0x0000, ""}, {RoleElectricalSensor, 0x0090, 0x0001, ""},
-		{RoleElectricalSensor, 0x0090, 0x0004, ""}, {RoleElectricalSensor, 0x0090, 0x0005, ""}, {RoleElectricalSensor, 0x0090, 0x0008, ""},
-		{RoleElectricalSensor, 0x0091, 0xFFFC, ""}, {RoleElectricalSensor, 0x009C, 0xFFFC, ""},
+// widest is the accuracy entry of a value whose accuracy no fact states.
+func widest(measurementType int, minimum int64) map[string]any {
+	return map[string]any{
+		"MeasurementType": measurementType, "Measured": false, "MinMeasuredValue": minimum, "MaxMeasuredValue": int64(1 << 62),
+		"AccuracyRanges": []any{map[string]any{"RangeMin": minimum, "RangeMax": int64(1 << 62), "PercentMax": 10000}},
 	}
-	missing = append(missing, withAccuracy(RoleElectricalSensor, 0x0090, 0x0002)...)
-	missing = append(missing, withAccuracy(RoleElectricalSensor, 0x0091, 0x0000)...)
+}
+
+func TestEveryRowHasItsSource(t *testing.T) {
 	declared := map[key]any{
-		{"", 0x001D, 0x0000, ""}: []any{map[string]any{"device_type": "0x0309", "revision": 1}},
-		{"", 0x001D, 0x0001, ""}: []any{"0x001D"}, {"", 0x001D, 0x0002, ""}: []any{},
-		{"", 0x001D, 0x0003, ""}: []any{RolePowerSource, RoleDeviceEnergyMgmt, RoleElectricalSensor},
-		{"", 0x001D, 0xFFFC, ""}: 0, {"", 0x001D, 0xFFFD, ""}: 3,
-		{RolePowerSource, 0x001D, 0x0000, ""}: []any{map[string]any{"device_type": "0x0011", "revision": 1}},
-		{RolePowerSource, 0x001D, 0x0001, ""}: []any{"0x001D", "0x002F"}, {RolePowerSource, 0x001D, 0x0002, ""}: []any{},
-		{RolePowerSource, 0x001D, 0x0003, ""}: []any{}, {RolePowerSource, 0x001D, 0xFFFC, ""}: 1, {RolePowerSource, 0x001D, 0xFFFD, ""}: 3,
-		{RolePowerSource, 0x002F, 0xFFFC, ""}: 1, {RolePowerSource, 0x002F, 0xFFFD, ""}: 3,
+		{"", 0x001D, 0x0000, ""}:                   []any{map[string]any{"device_type": "0x0309", "revision": 1}},
+		{"", 0x001D, 0x0001, ""}:                   []any{"0x001D"},
+		{"", 0x001D, 0x0002, ""}:                   []any{},
+		{"", 0x001D, 0x0003, ""}:                   []any{RolePowerSource, RoleDeviceEnergyMgmt, RoleElectricalSensor},
+		{"", 0x001D, 0xFFFC, ""}:                   0,
+		{"", 0x001D, 0xFFFD, ""}:                   3,
+		{RolePowerSource, 0x001D, 0x0000, ""}:      []any{map[string]any{"device_type": "0x0011", "revision": 1}},
+		{RolePowerSource, 0x001D, 0x0001, ""}:      []any{"0x001D", "0x002F"},
+		{RolePowerSource, 0x001D, 0x0002, ""}:      []any{},
+		{RolePowerSource, 0x001D, 0x0003, ""}:      []any{},
+		{RolePowerSource, 0x001D, 0xFFFC, ""}:      1,
+		{RolePowerSource, 0x001D, 0xFFFD, ""}:      3,
 		{RoleDeviceEnergyMgmt, 0x001D, 0x0000, ""}: []any{map[string]any{"device_type": "0x050D", "revision": 3}},
-		{RoleDeviceEnergyMgmt, 0x001D, 0x0001, ""}: []any{"0x001D", "0x0098"}, {RoleDeviceEnergyMgmt, 0x001D, 0x0002, ""}: []any{},
-		{RoleDeviceEnergyMgmt, 0x001D, 0x0003, ""}: []any{}, {RoleDeviceEnergyMgmt, 0x001D, 0xFFFC, ""}: 0, {RoleDeviceEnergyMgmt, 0x001D, 0xFFFD, ""}: 3,
-		{RoleDeviceEnergyMgmt, 0x0098, 0xFFFC, ""}: 1, {RoleDeviceEnergyMgmt, 0x0098, 0xFFFD, ""}: 4,
+		{RoleDeviceEnergyMgmt, 0x001D, 0x0001, ""}: []any{"0x001D", "0x0098"},
+		{RoleDeviceEnergyMgmt, 0x001D, 0x0002, ""}: []any{},
+		{RoleDeviceEnergyMgmt, 0x001D, 0x0003, ""}: []any{},
+		{RoleDeviceEnergyMgmt, 0x001D, 0xFFFC, ""}: 0,
+		{RoleDeviceEnergyMgmt, 0x001D, 0xFFFD, ""}: 3,
 		{RoleElectricalSensor, 0x001D, 0x0000, ""}: []any{map[string]any{"device_type": "0x0510", "revision": 1}},
 		{RoleElectricalSensor, 0x001D, 0x0001, ""}: []any{"0x001D", "0x0090", "0x0091", "0x009C"},
-		{RoleElectricalSensor, 0x001D, 0x0002, ""}: []any{}, {RoleElectricalSensor, 0x001D, 0x0003, ""}: []any{},
-		{RoleElectricalSensor, 0x001D, 0xFFFC, ""}: 0, {RoleElectricalSensor, 0x001D, 0xFFFD, ""}: 3,
-		{RoleElectricalSensor, 0x0090, 0xFFFC, ""}: 2, {RoleElectricalSensor, 0x0090, 0xFFFD, ""}: 3,
-		{RoleElectricalSensor, 0x0091, 0xFFFD, ""}: 2, {RoleElectricalSensor, 0x009C, 0xFFFD, ""}: 1,
+		{RoleElectricalSensor, 0x001D, 0x0002, ""}: []any{},
+		{RoleElectricalSensor, 0x001D, 0x0003, ""}: []any{},
+		{RoleElectricalSensor, 0x001D, 0xFFFC, ""}: 0,
+		{RoleElectricalSensor, 0x001D, 0xFFFD, ""}: 3,
+		{RolePowerSource, 0x001D, 0x0004, ""}:      []any{map[string]any{"MfgCode": nil, "NamespaceId": 15, "Tag": 1}},
+		{RolePowerSource, 0x002F, 0xFFFC, ""}:      1,
+		{RolePowerSource, 0x002F, 0xFFFD, ""}:      3,
+		{RolePowerSource, 0x002F, 0x0000, ""}:      0,
+		{RolePowerSource, 0x002F, 0x0001, ""}:      0,
+		{RolePowerSource, 0x002F, 0x0002, ""}:      "Mains",
+		{RolePowerSource, 0x002F, 0x0005, ""}:      0,
+		{RoleDeviceEnergyMgmt, 0x0098, 0xFFFC, ""}: 1,
+		{RoleDeviceEnergyMgmt, 0x0098, 0xFFFD, ""}: 4,
+		{RoleElectricalSensor, 0x0090, 0xFFFC, ""}: 2,
+		{RoleElectricalSensor, 0x0090, 0xFFFD, ""}: 3,
+		{RoleElectricalSensor, 0x0090, 0x0000, ""}: 2,
+		{RoleElectricalSensor, 0x0090, 0x0001, ""}: 3,
+		{RoleElectricalSensor, 0x0090, 0x0002, ""}: []any{widest(5, -1<<62), widest(1, -1<<62), widest(2, -1<<62)},
+		{RoleElectricalSensor, 0x0090, 0x0004, ""}: nil,
+		{RoleElectricalSensor, 0x0090, 0x0005, ""}: nil,
+		{RoleElectricalSensor, 0x0091, 0xFFFC, ""}: 9,
+		{RoleElectricalSensor, 0x0091, 0xFFFD, ""}: 2,
+		{RoleElectricalSensor, 0x0091, 0x0000, ""}: widest(14, 0),
+		{RoleElectricalSensor, 0x009C, 0xFFFC, ""}: 2,
+		{RoleElectricalSensor, 0x009C, 0xFFFD, ""}: 1,
 	}
-	checkMandatory(t, missing, declared)
+	fed := map[key]string{
+		{"", 0x001D, 0x0004, ""}:                                                      composition.OriginOrdinal,
+		{RolePowerSource, 0x002F, 0x001F, ""}:                                         "endpoints",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0000, ""}:                                    "energy.esa.type symbol_to_enum",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0001, ""}:                                    "energy.esa.can_generate boolean",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0002, ""}:                                    "energy.esa.state symbol_to_enum",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0003, ""}:                                    "energy.esa.minimum_power watt_to_milliwatt",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0004, ""}:                                    "energy.esa.maximum_power watt_to_milliwatt",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0005, ""}:                                    "fields",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0005, "PowerAdjustCapability[].MinPower"}:    "energy.esa.adjustment_minimum_power watt_to_milliwatt",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0005, "PowerAdjustCapability[].MaxPower"}:    "energy.esa.adjustment_maximum_power watt_to_milliwatt",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0005, "PowerAdjustCapability[].MinDuration"}: "energy.esa.adjustment_minimum_duration second",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0005, "PowerAdjustCapability[].MaxDuration"}: "energy.esa.adjustment_maximum_duration second",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0005, "Cause"}:                               "energy.esa.adjustment_cause symbol_to_enum",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0007, ""}:                                    "energy.esa.opt_out symbol_to_enum",
+		{RoleElectricalSensor, 0x0090, 0x0008, ""}:                                    "thermal.measurement.electrical_power watt_to_milliwatt",
+		{RoleElectricalSensor, 0x0091, 0x0003, ""}:                                    "fields",
+		{RoleElectricalSensor, 0x0091, 0x0003, "Energy"}:                              "thermal.energy.electrical_consumed joule_to_milliwatt_hour",
+		{RoleElectricalSensor, 0x0091, 0x0003, "StartTimestamp"}:                      "thermal.energy.electrical_consumed local_midnight",
+		{RoleElectricalSensor, 0x0091, 0x0003, "EndTimestamp"}:                        "thermal.energy.electrical_consumed observation_time",
+	}
+	checkRows(t, declared, fed)
+}
+
+func TestTheCommandsAreTheOperationsOfTheTarget(t *testing.T) {
+	checkCommands(t, map[element]string{
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0000}: "energy.operation.adjust_power energy.esa.requested_power power_adjustment",
+		{RoleDeviceEnergyMgmt, 0x0098, 0x0001}: "energy.operation.adjust_power energy.esa.requested_power power_adjustment_end",
+	})
+}
+
+// The catalog names no subject of a heat generator's energy facts, so each of
+// them is read from the heat generator alone. Mutation caught: an energy row
+// that takes the fact of any subject.
+func TestEveryEnergyFactIsTheGeneratorsOwn(t *testing.T) {
+	for _, r := range allRows() {
+		if r.Origin == composition.OriginSemreg && r.Own != strings.HasPrefix(r.Element, "energy.") {
+			t.Fatalf("%s has Own %v", r.ReportName(), r.Own)
+		}
+	}
 }
