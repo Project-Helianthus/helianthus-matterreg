@@ -70,9 +70,11 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 		begin = mount.settleWrites(srv, Selector{PartRole: rows[0].PartKey, ClusterID: rows[0].ClusterID})
 	}
 	veto.SetBeforeWrite(func(ctx context.Context, attrID uint32, value any) error {
-		if asked, ok := ctx.Value(vetoed{}).(*bool); ok {
-			*asked = true
+		mark, ok := ctx.Value(vetoed{}).(*vetoMark)
+		if !ok {
+			mark = &vetoMark{}
 		}
+		mark.asked = true
 		if srv.MatterClusterID() == thermostat.ClusterID && attrID == thermostat.AttrControlSequenceOfOperation {
 			// The server takes a write of any valid value and keeps its own.
 			return nil
@@ -82,7 +84,9 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 			return ErrUnmapped
 		}
 		begin()
-		return write(row, dispatcher.Write(ctx, row, value))
+		err := write(row, dispatcher.Write(ctx, row, value))
+		mark.confirmed = err == nil
+		return err
 	})
 	if server, ok := srv.(interface{ repeats() *repeats }); ok && mount.observes() {
 		server.repeats().dispatch = func(ctx context.Context, attrID uint32, value any) error {
@@ -114,8 +118,12 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 	return nil
 }
 
-// vetoed is the context key of the mark a write veto sets when it runs.
+// vetoed is the context key of the vetoMark of one write.
 type vetoed struct{}
+
+// vetoMark is what the write veto did in one write: it ran, and its operation was
+// confirmed.
+type vetoMark struct{ asked, confirmed bool }
 
 // repeats dispatches the writes the SDK's servers answer without their veto: those
 // of the value a server holds. After a confirmed operation the server holds the
@@ -127,12 +135,17 @@ type repeats struct {
 }
 
 // write runs a server's write and dispatches the value if the veto did not run.
+// A confirmed operation is a success whatever the server answers after it: the
+// server checks the value again, against limits that can be older than the cut
+// the operation was checked against. A value it does not store comes with the next
+// refresh.
 func (r *repeats) write(ctx context.Context, attrID uint32, value any, store func(context.Context) error) error {
-	if r.dispatch == nil {
-		return store(ctx)
+	var mark vetoMark
+	err := store(context.WithValue(ctx, vetoed{}, &mark))
+	if mark.confirmed {
+		return nil
 	}
-	asked := false
-	if err := store(context.WithValue(ctx, vetoed{}, &asked)); err != nil || asked {
+	if err != nil || mark.asked || r.dispatch == nil {
 		return err
 	}
 	return r.dispatch(ctx, attrID, value)

@@ -1304,6 +1304,72 @@ func TestAFollowUpBeforeTheNextRefreshIsDispatched(t *testing.T) {
 	h.expect(zone, clusterThermostat, map[uint32]any{attrHeating: int64(2050)})
 }
 
+// TestAWriteBetweenAPublicationAndItsRefresh writes while the server of the
+// endpoint still holds limits older than the cut. The cut alone decides: a value it
+// admits is dispatched and succeeds, and a value it excludes dispatches nothing.
+func TestAWriteBetweenAPublicationAndItsRefresh(t *testing.T) {
+	const (
+		minimum, maximum                 = "thermal.limit.minimum_heating_setpoint", "thermal.limit.maximum_heating_setpoint"
+		absoluteMinimum, absoluteMaximum = "thermal.limit.absolute_minimum_heating_setpoint", "thermal.limit.absolute_maximum_heating_setpoint"
+		setMinimum                       = "thermal.operation.set_minimum_heating_setpoint " + minimum + "="
+		setMaximum                       = "thermal.operation.set_maximum_heating_setpoint " + maximum + "="
+	)
+	for _, step := range []struct {
+		name, element string
+		published     int
+		attribute     uint32
+		value         int16
+		status        im.StatusCode
+		sent          []string
+		reads         int64
+	}{
+		{"a setpoint above the old maximum", maximum, 3200, attrHeating, 3100, im.StatusSuccess, []string{occupied + "30415e-2 unit.kelvin"}, 3100},
+		{"a setpoint below the old minimum", minimum, 600, attrHeating, 650, im.StatusSuccess, []string{occupied + "27965e-2 unit.kelvin"}, 650},
+		{"a maximum above the old absolute one", absoluteMaximum, 4000, attrMaxHeat, 3600, im.StatusSuccess, []string{setMaximum + "30915e-2 unit.kelvin"}, 3600},
+		{"a minimum below the old absolute one", absoluteMinimum, 300, attrMinHeat, 400, im.StatusSuccess, []string{setMinimum + "27715e-2 unit.kelvin"}, 400},
+		{"a setpoint above the new maximum", maximum, 2500, attrHeating, 2700, im.StatusConstraintError, nil, 2100},
+		{"a setpoint below the new minimum", minimum, 1500, attrHeating, 1400, im.StatusConstraintError, nil, 2100},
+		{"a maximum above the new absolute one", absoluteMaximum, 3300, attrMaxHeat, 3400, im.StatusConstraintError, nil, 3000},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			h := startHeating(t, func(h *house) { h.zone("zone-a") })
+			at := h.endpoint("zone-a")
+			h.set("zone-a", step.element, celsius(step.published))
+			h.publish()
+			if status := h.write(at, clusterThermostat, step.attribute, spec.Int16(step.value)); status != step.status {
+				t.Errorf("status %v, want %v", status, step.status)
+			}
+			h.sent(step.sent...)
+			h.refresh()
+			h.expect(at, clusterThermostat, map[uint32]any{step.attribute: step.reads})
+		})
+	}
+
+	// The device takes another maximum than the one written, which the server holds
+	// until the refresh.
+	t.Run("a setpoint above the maximum written", func(t *testing.T) {
+		h := startHeating(t, func(h *house) { h.zone("zone-a") })
+		at := h.endpoint("zone-a")
+		h.readback = func(element string, wished semreg.Value) semreg.Value {
+			if element == maximum {
+				return *celsius(2500)
+			}
+			return wished
+		}
+		for _, write := range []struct {
+			attribute uint32
+			value     int16
+		}{{attrMaxHeat, 2000}, {attrHeating, 2200}} {
+			if status := h.write(at, clusterThermostat, write.attribute, spec.Int16(write.value)); status != im.StatusSuccess {
+				t.Errorf("0x%04X: %v", write.attribute, status)
+			}
+		}
+		h.sent(setMaximum+"29315e-2 unit.kelvin", occupied+"29515e-2 unit.kelvin")
+		h.refresh()
+		h.expect(at, clusterThermostat, map[uint32]any{attrHeating: int64(2200), attrMaxHeat: int64(2500)})
+	})
+}
+
 // TestTheOperationsOfAPump covers its switch, its operation mode and the
 // features that follow what it publishes.
 func TestTheOperationsOfAPump(t *testing.T) {
