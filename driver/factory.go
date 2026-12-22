@@ -1,5 +1,5 @@
 // Package driver is the public SemReg driver factory of the Matter bridge. A
-// host that links it calls NewFactory, binds the factory's two options on its
+// host that links it calls NewFactory, binds the factory's options on its
 // flag set (or passes the same options directly) and hands the factory to
 // SemReg. The factory delegates the node to package node and imports neither
 // the SemReg host nor its runtime. It builds without any build tag.
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -33,11 +34,23 @@ const (
 	FlagEnabled = "matter-library-enabled"
 	// FlagEndpointStore is the flag that names the store directory.
 	FlagEndpointStore = "matter-endpoint-store"
+	// FlagListen is the flag that names the UDP listen address.
+	FlagListen = "matter-listen"
+	// FlagAnnounceOff is the flag that turns the announcement off.
+	FlagAnnounceOff = "matter-announce-off"
+	// FlagAnnounceHostName is the flag that names the announced host name.
+	FlagAnnounceHostName = "matter-announce-host-name"
+	// FlagAnnounceInterfaces is the flag that lists the announced interfaces,
+	// separated by commas.
+	FlagAnnounceInterfaces = "matter-announce-interfaces"
 	// DefaultInstance is the instance key BindFlags gives its options.
 	DefaultInstance semdriver.InstanceKey = "matter"
 
 	storeProvider     = "matter.endpoint-store"
 	storeAccessDomain = "filesystem"
+
+	networkProvider     = "matter.network"
+	networkAccessDomain = "udp"
 
 	developmentPasscode      uint32 = 20202021
 	developmentDiscriminator uint16 = 3840
@@ -50,10 +63,24 @@ var (
 	ErrPlan    = errors.New("driver: plan does not describe one bridge instance")
 )
 
-// Options is the content of Config.Options.
+// Options is the content of Config.Options. The network members are handed to
+// the SDK's network configuration unchanged; the zero value of each leaves the
+// SDK's own behaviour.
 type Options struct {
 	// EndpointStore is the directory that holds the bridge's durable store.
 	EndpointStore string `json:"endpoint_store"`
+	// Listen is the UDP listen address.
+	Listen string `json:"listen,omitempty"`
+	// AnnounceOff turns the announcement off.
+	AnnounceOff bool `json:"announce_off,omitempty"`
+	// AnnounceHostName is the announced host name.
+	AnnounceHostName string `json:"announce_host_name,omitempty"`
+	// AnnounceInterfaces are the announced interfaces.
+	AnnounceInterfaces []string `json:"announce_interfaces,omitempty"`
+}
+
+func (o Options) hasNetwork() bool {
+	return o.Listen != "" || o.AnnounceOff || o.AnnounceHostName != "" || len(o.AnnounceInterfaces) > 0
 }
 
 type factory struct {
@@ -114,14 +141,25 @@ func rosterOf(profiles []composition.Profile) []publication.Row {
 	return rows
 }
 
-// BindFlags installs the factory's two options on fs. The returned closure,
+// BindFlags installs the factory's options on fs. The returned closure,
 // read after fs is parsed, yields the enabled state and the opaque options for
 // Plan. No flag state is kept outside fs.
 func (f *factory) BindFlags(fs *flag.FlagSet) func() (enabled bool, options semdriver.Config) {
 	enabled := fs.Bool(FlagEnabled, false, "enable the Matter library bridge")
 	store := fs.String(FlagEndpointStore, "", "directory of the Matter bridge's durable endpoint and fabric store")
+	listen := fs.String(FlagListen, "", "UDP listen address of the Matter bridge; empty is the SDK's default")
+	announceOff := fs.Bool(FlagAnnounceOff, false, "do not announce the Matter bridge")
+	hostName := fs.String(FlagAnnounceHostName, "", "host name the Matter bridge announces; empty is the SDK's default")
+	interfaces := fs.String(FlagAnnounceInterfaces, "", "comma-separated interfaces the Matter bridge announces on; empty is the SDK's default")
 	return func() (bool, semdriver.Config) {
-		raw, _ := json.Marshal(Options{EndpointStore: *store})
+		options := Options{
+			EndpointStore: *store, Listen: *listen,
+			AnnounceOff: *announceOff, AnnounceHostName: *hostName,
+		}
+		if *interfaces != "" {
+			options.AnnounceInterfaces = strings.Split(*interfaces, ",")
+		}
+		raw, _ := json.Marshal(options)
 		return *enabled, semdriver.Config{Instance: string(DefaultInstance), Enabled: *enabled, Options: raw}
 	}
 }
@@ -133,7 +171,9 @@ func (f *factory) Descriptor() semdriver.Descriptor {
 }
 
 // Plan is pure. A disabled instance plans nothing; an enabled one plans one
-// instance whose single transport claim names the store directory.
+// instance whose first transport claim names the store directory. With a
+// network option a second claim carries the options to Construct; its key holds
+// the store directory too, so it conflicts only where the first one does.
 func (f *factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {
 	if !cfg.Enabled {
 		return nil, nil
@@ -149,6 +189,16 @@ func (f *factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {
 			Provider: storeProvider, ConfigKey: options.EndpointStore,
 			AccessDomain: storeAccessDomain, Share: semdriver.ShareExclusive,
 		}},
+	}
+	if options.hasNetwork() {
+		key, err := json.Marshal(options)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrOptions, err)
+		}
+		plan.Transports = append(plan.Transports, semdriver.TransportClaim{
+			Provider: networkProvider, ConfigKey: string(key),
+			AccessDomain: networkAccessDomain, Share: semdriver.ShareExclusive,
+		})
 	}
 	if err := plan.Validate(); err != nil {
 		return nil, err
@@ -177,8 +227,12 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	if f.loadErr != nil {
 		return nil, f.loadErr
 	}
-	if plan.Driver != Kind || len(plan.Transports) != 1 || plan.Transports[0].Provider != storeProvider {
+	if plan.Driver != Kind || len(plan.Transports) == 0 || plan.Transports[0].Provider != storeProvider {
 		return nil, ErrPlan
+	}
+	network, err := networkOf(plan.Transports[1:])
+	if err != nil {
+		return nil, err
 	}
 	cfg := node.Config{
 		StoreDir: plan.Transports[0].ConfigKey,
@@ -190,6 +244,10 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 		},
 		Profiles: f.profiles,
 		Roster:   f.roster,
+		Listen:   network.Listen,
+		MDNS: gfnode.MDNS{
+			Off: network.AnnounceOff, HostName: network.AnnounceHostName, Interfaces: network.AnnounceInterfaces,
+		},
 		ProductDescription: gfnode.ProductDescription{
 			VendorID: node.DevelopmentVendorID, ProductID: node.ProductID,
 		},
@@ -207,6 +265,18 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 		return nil, err
 	}
 	return &instance{cfg: cfg}, nil
+}
+
+// networkOf reads the network options from the claims after the store claim.
+// No claim is no network option.
+func networkOf(claims []semdriver.TransportClaim) (Options, error) {
+	switch {
+	case len(claims) == 0:
+		return Options{}, nil
+	case len(claims) > 1 || claims[0].Provider != networkProvider:
+		return Options{}, ErrPlan
+	}
+	return decodeOptions(json.RawMessage(claims[0].ConfigKey))
 }
 
 type instance struct {

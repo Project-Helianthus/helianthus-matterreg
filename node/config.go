@@ -35,6 +35,11 @@ type Config struct {
 	Profiles []composition.Profile
 	// Roster is the derived Matter roster the publication rule reads.
 	Roster []publication.Row
+	// Listen is the SDK's UDP listen address; empty is the SDK's default.
+	Listen string
+	// MDNS is the SDK's announcement configuration; the zero value is the
+	// SDK's default.
+	MDNS gfnode.MDNS
 	// ProductDescription carries VendorID DevelopmentVendorID and a non-zero ProductID.
 	ProductDescription gfnode.ProductDescription
 	// Commissioning is the setup passcode, discriminator and PBKDF parameters.
