@@ -48,7 +48,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Scope and evidence
@@ -217,7 +217,7 @@ not network reachability or current main freshness. Missing adopted target
 contents cannot be replaced with current upstream material or SDK fixtures.
 
 No SDK selection, accepted profile, allocation, runtime interface, live test or
-upstream action is added. Fail-closed admission remains unchanged. Native
+upstream action is added. Native
 ownership, detached data, deterministic envelopes, eBUS MCP compatibility,
 GraphQL parity and partial last-known-good state remain required. Qualification,
 freshness, build evidence, runtime acceptance, interoperability, certification

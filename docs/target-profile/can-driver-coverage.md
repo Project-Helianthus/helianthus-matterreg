@@ -49,7 +49,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Evidence, identity and direction
@@ -104,8 +104,7 @@ mandatory-feature lists are inferred from names. Exact locked target inspection,
 accepted public semantic mapping, source qualification, composition and matching
 build/reporting evidence remain required separately for every join. Qualification
 against native Go go-fabric on the adopted Matter 1.6.1 model is transport-agnostic and unverified;
-there is no C++ sidecar. The [reviewed lock][L] has no accepted composition-profile
-digest, so production admission remains denied regardless of these source rows.
+there is no C++ sidecar. These source rows admit no endpoint.
 
 ## Explicitly selected Growatt V1.04
 
@@ -218,7 +217,6 @@ device type for such a group stays Unknown.
 
 [issue]: https://github.com/Project-Helianthus/helianthus-matterreg/issues/8
 [I]: inventory-completeness.md
-[L]: ../../sdk/matter-sdk.lock.json
 [V]: https://github.com/Project-Helianthus/helianthus-docs-canbus/blob/main/protocols/growatt/low-voltage-bms-can-v104.md
 [C]: https://github.com/Project-Helianthus/helianthus-docs-canbus/blob/main/protocols/growatt/growatt-low-voltage-bms-can-common-projection-v1.md
 [G]: https://github.com/Project-Helianthus/helianthus-docs-canbus/blob/main/protocols/gree/vrf-canbus.md

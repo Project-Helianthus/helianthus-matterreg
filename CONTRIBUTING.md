@@ -10,7 +10,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 The Linux SDK workflow is required before merge when a change affects the lock,
-fixture, target contract, or readiness logic. Record commands and outcomes in
+fixture, target contract, or publication rule. Record commands and outcomes in
 the PR. Request an independent review of the exact final head; resolve P0-P2
 findings before merge.
 

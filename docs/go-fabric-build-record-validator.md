@@ -182,10 +182,8 @@ Fabricated but consistent summaries can pass structure; they cannot prove facts.
 Proven / Hypothesis / Unknown label individual supported claims, separately from
 qualification, freshness and admission. The tests prove only fixture behavior;
 actual go-fabric source, APIs, target coverage and reproduction remain Unknown.
-There is no library-qualified or production-ready return state. The current
-[readiness evaluator](../runtime/production_readiness.py) still denies admission
-because the reviewed lock has no accepted composition profile. This validator
-has no runtime integration or allocation operation and cannot change that rule.
+There is no library-qualified or production-ready return state. This validator
+has no runtime integration or allocation operation.
 
 There is no source authenticity verifier, filesystem traversal, command execution,
 build runner, fetch, listener, live fabric or hardware action. Full CI, transport,

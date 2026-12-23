@@ -56,7 +56,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Evidence and row identity
@@ -100,7 +100,7 @@ feature, attribute/command/event role and accepted public semantic mapping are
 all Unknown. The adopted complete Matter 1.6.1 normative corpus and compatible mapping
 contents are not supplied. **M0** is the unresolved mandatory-feature closure procedure below;
 it applies separately to every row. No normative pump IDs are inferred from
-names, samples or the existing electrical fixture. Admission remains denied.
+names, samples or the existing electrical fixture.
 
 ## Bounded source-to-target ledger
 
@@ -131,7 +131,7 @@ M0 is an explicit open ledger for each P row, not an invented mandatory list:
 | Mandatory and conditional composition | Requirement roster and feature applicability Unknown | Expand all unconditional and feature-dependent requirements, dependencies and composition until none remain unreviewed; record condition, applicability, source fact and dependent row |
 | Attribute/command/event contract | Access, units, scaling, ranges, nullability, unavailable states and reporting Unknown | Inspect locked requirements and an accepted public target mapping; match each required fact independently, including evidenced nullable representations |
 | Source coverage for those requirements | Cannot determine whether pump state or counters supply required target facts | Join qualified native/service evidence and exact SemReg roles to each requirement; leave unsupported facts withheld |
-| Profile and build evidence | No accepted pump composition or matching build evidence supplied | Separate reviewed profile acceptance and matching build evidence from inventory review; the current admission denial remains unchanged |
+| Profile and build evidence | No accepted pump composition or matching build evidence supplied | Separate reviewed profile acceptance and matching build evidence from inventory review |
 
 The existing electrical fixture's mandatory composition does not define a pump
 target. Missing corpus evidence blocks closure; it does not prove that Matter

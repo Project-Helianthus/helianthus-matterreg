@@ -25,7 +25,7 @@ locators, not evidence that remote pages were checked during this offline work.
 | These source-local rules might help a future binding implementation | Hypothesis; requires binding review | Semantic mapping acceptance remains open |
 | Exact Matter 1.7 topology attributes, feature conditions and endpoint composition | Unknown in the supplied source views | Target closure remains open |
 | go-fabric target definitions and implementation support | Unknown; no library dependency or invocation | Library support remains unverified |
-| A valid graph permits production allocation | No such transition exists here | Existing fail-closed admission remains unchanged |
+| A valid graph permits production allocation | No such transition exists here | The candidate admits no endpoint |
 
 Before using protocol facts, obtain their public native documentation contract
 at its owning repository, then qualification and accepted semantic evidence.

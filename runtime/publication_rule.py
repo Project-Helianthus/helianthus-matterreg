@@ -8,10 +8,8 @@ switch. Every other disposition, an unmapped element and a malformed resource
 id are withheld with a named reason. Several published elements of one
 resource are one endpoint. A relation allocates no endpoint.
 
-The endpoint store has no resource-count capacity; a new id is withheld only
-when no number up to the 16-bit endpoint bound is free. This module creates no
-Matter node, endpoint, fabric or commissioning state and is not an admission
-decision.
+This module keeps no endpoint number and creates no Matter node, endpoint,
+fabric or commissioning state.
 """
 
 from __future__ import annotations
@@ -37,7 +35,6 @@ REASON_EXCLUDED = "element is on the exclusion list"
 REASON_RELATION = "a relation allocates no endpoint"
 REASON_NO_DISPOSITION = "element has no disposition"
 REASON_UNRECOGNISED = "element disposition is not recognised"
-REASON_EXHAUSTED = "endpoint number space is exhausted for this node lifecycle"
 
 _NAMED = frozenset({UNKNOWN, UNSUPPORTED, WITHHELD})
 _TOKEN = re.compile(r"[^\x00\r\n\t]+")
@@ -119,14 +116,3 @@ class PublicationRule:
         if row.disposition in _NAMED:
             return f"element disposition is {row.disposition}"
         return REASON_UNRECOGNISED
-
-
-def allocation_refusal(stored_ids: int, next_endpoint: int, last_endpoint: int) -> str | None:
-    """Refuse a new number once the number space is spent; ``stored_ids`` is not a bound.
-
-    The argument is kept so the existing caller in ``runtime/endpoint_selection.py`` is unchanged.
-    """
-    del stored_ids
-    if next_endpoint > last_endpoint:
-        return REASON_EXHAUSTED
-    return None

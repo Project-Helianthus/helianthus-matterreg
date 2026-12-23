@@ -17,13 +17,13 @@ The legacy [reviewed lock][lock] still records data-model version **1.7** and th
 | `target.electrical_power_measurement_cluster` | Electrical Power Measurement, `0x0090`, revision 3 |
 | `target.active_current_attribute` | ActiveCurrent, `0x0005`, optional |
 
-These metadata do not identify a battery target, battery feature set, SOC attribute, energy attribute, voltage attribute or status attribute. Their support is **Unknown**, not disproven. The [baseline][baseline] describes only `evse.ac.current` as the accepted mapping; that is not a battery mapping. A battery must not inherit Electrical Sensor admission from the EVSE slice. The actual mapping payload and complete adopted normative schema were not supplied.
+These metadata do not identify a battery target, battery feature set, SOC attribute, energy attribute, voltage attribute or status attribute. Their support is **Unknown**, not disproven. They name no battery mapping. A battery must not inherit Electrical Sensor admission from the EVSE slice. The actual mapping payload and complete adopted normative schema were not supplied.
 
 The following codes apply to **every matrix row**, including unavailable rows:
 
 - **U**: target device type / cluster / feature / attribute correspondence is **Unknown**. No numeric target claim beyond the lock metadata above. For pack current, ActiveCurrent is only an investigation lead; its optional lock entry proves no battery applicability, DC feature, sign convention or unit conversion.
-- **G**: mandatory composition evidence is missing: a battery-appropriate device composition, exact feature and attribute rules, nullability, units, accuracy, topology and identity continuity. For the currently described Electrical Sensor route, the baseline/runtime additionally require evidenced Descriptor, Power Topology, Electrical Power Measurement, non-unknown PowerMode, positive NumberOfMeasurementTypes, nonempty matching Accuracy and nullable ActivePower. This is a current local readiness contract, not independent verification of SDK mandates.
-- **A**: production admission **denied**. The lock has no accepted runtime composition-profile digest; [the evaluator][readiness] rejects before trusting caller metadata or build results. Even complete source facts or a passing sample build do not change this.
+- **G**: mandatory composition evidence is missing: a battery-appropriate device composition, exact feature and attribute rules, nullability, units, accuracy, topology and identity continuity. For the currently described Electrical Sensor route, these inventories additionally record as required: evidenced Descriptor, Power Topology, Electrical Power Measurement, non-unknown PowerMode, positive NumberOfMeasurementTypes, nonempty matching Accuracy and nullable ActivePower. This is a record of this repository, not independent verification of SDK mandates.
+- **A**: this inventory does not admit the row. The mark names no check in the code: the bridge composes endpoints from the profiles of `targets/catalog`, behind the publication rule. Complete source facts or a passing sample build do not change the mark.
 
 ## Source-side matrix
 
@@ -85,7 +85,6 @@ Manual synthetic claim review (reasoned examples, not executed decoder tests):
 | Native soft-starting or reserved low state bit | Preserve native state; no accepted semantic collapse; reserved-bit behavior is disputed as described above |
 | Absent or excepting optional LUNA group | Documentary contract withholds values, never substitutes zero or disqualifies an identified parent solely for that exception |
 | CAN owner has no supplied source | Unknown, no negative hardware-support claim and no constructed facts |
-| Caller labels a composition accepted | Current null profile pin still denies admission |
 
 ## Matter 1.6.1 target reconciliation
 
@@ -128,12 +127,10 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 [lock]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json
-[baseline]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md
-[readiness]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py
 [semreg]: https://github.com/Project-Helianthus/helianthus-semreg/blob/main/semreg/v1/packs/storage/definitions.go
 [typed]: https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/growatt_bms_rs485_typed.go
 [multi]: https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/growatt_bms_rs485_multigroup.go

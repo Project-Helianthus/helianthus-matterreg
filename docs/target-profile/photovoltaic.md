@@ -8,11 +8,11 @@ Protocol facts remain owned by the public native documentation; SemReg owns the 
 
 **Proven** means directly present in the cited source contract or implementation, not executed hardware evidence. **Hypothesis** marks a proposed correspondence still requiring evidence. **Unknown** marks missing evidence, including target schema not supplied for inspection. These grades are independent of native qualification, semantic representability, target-model verification, and production admission.
 
-The legacy [lock][lock] still records data-model version `1.7`, Electrical Sensor `0x0510` revision 2, Power Topology `0x009C` revision 2, Electrical Power Measurement (EPM) `0x0090` revision 3, and optional `ActiveCurrent` `0x0005`. These are **lock metadata only**, not an inspected full schema. No other numeric target identifiers or revisions are asserted here. The lock references the semantic mapping path `api/v1/targets/matter-1.7-ballot-0.9-v1.json`; its PV coverage was not inspected. The [baseline][baseline] records only `evse.ac.current` as the accepted mapping, not a PV mapping.
+The legacy [lock][lock] still records data-model version `1.7`, Electrical Sensor `0x0510` revision 2, Power Topology `0x009C` revision 2, Electrical Power Measurement (EPM) `0x0090` revision 3, and optional `ActiveCurrent` `0x0005`. These are **lock metadata only**, not an inspected full schema. No other numeric target identifiers or revisions are asserted here. The lock references the semantic mapping path `api/v1/targets/matter-1.7-ballot-0.9-v1.json`; its PV coverage was not inspected. The lock metadata names no PV mapping.
 
-Every matrix row below inherits **A0: Matter production admission denied**: the lock's `accepted_runtime_composition_profile_sha256` is null, and [production readiness][readiness] denies every allocation request before trusting caller composition or build evidence. A successful source publication or SDK sample fixture cannot change A0. There is no currently composed Helianthus PV hardware support established by these sources; physical qualification, conformance, interoperability, certification, production fabric operation and deployment remain unproven.
+Every matrix row below inherits **A0: not admitted by this inventory**. The mark names no check in the code: the bridge composes endpoints from the profiles of `targets/catalog`, behind the publication rule. A successful source publication or SDK sample fixture does not change A0. There is no currently composed Helianthus PV hardware support established by these sources; physical qualification, conformance, interoperability, certification, production fabric operation and deployment remain unproven.
 
-Every row also inherits **C0: composition evidence missing**. The baseline/runtime require evidenced Descriptor and Power Topology composition and EPM `PowerMode` (non-unknown), positive `NumberOfMeasurementTypes`, nonempty fixed `Accuracy` matching the count, and an evidenced nullable `ActivePower` fact. These are recorded baseline/runtime requirements, not independently verified schema conclusions. A nullable fact requires evidence; absence is not fabricated zero. The full adopted normative corpus must reconcile these requirements, device composition, measurement scope, phase topology, units/scaling/ranges, optionality, feature conditions and accepted PV mapping. Native amperes or watts alone supply none of the missing composition authority.
+Every row also inherits **C0: composition evidence missing**. These inventories record as required: evidenced Descriptor and Power Topology composition and EPM `PowerMode` (non-unknown), positive `NumberOfMeasurementTypes`, nonempty fixed `Accuracy` matching the count, and an evidenced nullable `ActivePower` fact. These are recorded requirements of this repository, not independently verified schema conclusions. A nullable fact requires evidence; absence is not fabricated zero. The full adopted normative corpus must reconcile these requirements, device composition, measurement scope, phase topology, units/scaling/ranges, optionality, feature conditions and accepted PV mapping. Native amperes or watts alone supply none of the missing composition authority.
 
 **T0** in a target cell means device type/cluster/feature/attribute correspondence is **Unknown**; there is no inferred negative target-support claim. **TC** means the optional `ActiveCurrent` lock metadata is a candidate search lead only; PV suitability, feature requirements, phase representation, scale and numeric encoding remain **Unknown**. **TP** means EPM active-power correspondence is a candidate search lead from the baseline only; attribute ID, features, units and semantic direction remain **Unknown**. Neither TC nor TP is an accepted target mapping. All rows explicitly carry A0 and C0 so source coverage cannot be mistaken for admission.
 
@@ -72,7 +72,7 @@ The [publication core][publication] retains evidence references in deterministic
 
 ## Proposed reconciliation and concrete synthetic review cases
 
-There is no new executable interface or state transition. Proposed future work is evidence reconciliation only: native qualification → accepted semantic correspondence → verified locked target composition → independently reviewed admission change. No arrow authorizes the next, and current A0 stops allocation regardless of source success.
+There is no new executable interface or state transition. Proposed future work is evidence reconciliation only: native qualification → accepted semantic correspondence → verified locked target composition → independently reviewed admission change. No arrow authorizes the next.
 
 | Synthetic review case (manual contract review, not executed test) | Current source result / proposed boundary | Evidence |
 | --- | --- | --- |
@@ -84,7 +84,6 @@ There is no new executable interface or state transition. Proposed future work i
 | Required sentinel or missing chain chunk | Native contract retains raw evidence and withholds qualification observation; no zero-fill or partial positive chain; prior good state must not be upgraded to fresh | [core][core], [fronius][fronius], [selection][selection] |
 | Growatt FC03 identity is readable and an internal fixture has FC04 words | Public typed monitoring remains denied; do not promote fixture mechanics to runtime support | [growatt][growatt] |
 | Huawei child inventory lists an inverter, optional attachment fails | No unit identity or telemetry inferred; Unknown is not zero, and optional failure does not negate prior identified state | [huawei][huawei] |
-| Caller supplies successful build and accepted-looking profile | Current Matter allocation remains denied by null reviewed acceptance digest | [readiness][readiness], [lock][lock] |
 
 ## Matter 1.6.1 target reconciliation
 
@@ -127,7 +126,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Public evidence locators
@@ -135,8 +134,6 @@ state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 All file links use public `blob/main` destinations. Line ranges locate the inspected source statements; main may move, so later acceptance must reconcile the reviewed sources with the adopted normative corpus.
 
 [lock]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json#L1-L38
-[baseline]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md#L69-L93
-[readiness]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py#L102-L181
 [core]: https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/main/protocols/sunspec/read-only-core-v1.md#L1-L104
 [fronius]: https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/main/protocols/fronius/qualification-readiness-v1.md#L44-L125
 [flavor]: https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/sunspec_fronius.go#L105-L187

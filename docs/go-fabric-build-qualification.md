@@ -21,11 +21,8 @@ direction; AA08 owns the actual cache closure, pin/workflow follow-through and
 producer/verifier runs. Existing build targets are not go-fabric qualification
 targets. No conformance or certification follows from the selection.
 
-The [readiness evaluator](../runtime/production_readiness.py) checks the reviewed
-lock and denies allocation when `accepted_runtime_composition_profile_sha256`
-is null, before trusting caller composition or build metadata. This contract
-leaves that behavior and the lock untouched. Even a fully passing report below
-cannot admit a production endpoint. The
+This contract leaves the lock untouched. Even a fully passing report below
+admits no endpoint. The
 [inventory completeness contract](target-profile/inventory-completeness.md)
 separately requires source semantics, target closure and accepted mapping evidence.
 Build results supply none of those missing facts by default.

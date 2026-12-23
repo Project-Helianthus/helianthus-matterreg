@@ -44,11 +44,12 @@ accepted thermal binding proof. Successful reads or legacy publication do not
 change Q?.
 
 **T? / denied**, repeated in every row, means target device type, cluster,
-feature and attribute are all **Unknown**, and production admission is denied.
+feature and attribute are all **Unknown**, and this inventory does not admit
+the row.
 It is not a negative claim about support in the uninspected Matter schema.
 Every row also requires **G0**: adopted-corpus reconciliation, evidence-backed
-mandatory target composition, independent build evidence, and a future reviewed
-accepted profile. None is supplied by this document.
+mandatory target composition and independent build evidence. None is supplied by
+this document.
 
 ## Retained legacy target metadata, not a heating schema inspection
 
@@ -60,14 +61,11 @@ row below maps to them. The complete locked connectedhomeip data model is not
 available for this review. These entries neither prove nor disprove heating
 support elsewhere in that corpus.
 
-The baseline [D] describes the existing electrical composition gaps: Descriptor,
-Power Topology, non-unknown PowerMode, positive NumberOfMeasurementTypes,
-non-empty fixed Accuracy, and evidenced nullable ActivePower. Those are the
-existing electrical readiness boundary, not an inferred list of mandatory
-heating clusters or attributes. Heating mandatory composition remains Unknown.
-The lock's `accepted_runtime_composition_profile_sha256` is null, and
-`evaluate` in [R] denies every call before caller profile/build fields can
-permit allocation. Q? and T? cannot bypass that rule.
+The electrical composition gaps these inventories record are Descriptor, Power
+Topology, non-unknown PowerMode, positive NumberOfMeasurementTypes, non-empty
+fixed Accuracy, and evidenced nullable ActivePower. They are not an inferred
+list of mandatory heating clusters or attributes. Heating mandatory composition
+remains Unknown in this inventory.
 
 ## Source-side matrix
 
@@ -189,7 +187,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Manual contract cases and transition review
@@ -199,7 +197,7 @@ No interface or state transition is implemented here.
 
 | Case | Current source behavior / boundary | Prospective binding disposition and falsifier | Source |
 | --- | --- | --- | --- |
-| Valid instantaneous outdoor observation, qualification still Unknown | Exact candidate exists; qualified use is prohibited | Retain native evidence; no endpoint. Allocating from a valid number alone falsifies the boundary | [F], [Q], [R] |
+| Valid instantaneous outdoor observation, qualification still Unknown | Exact candidate exists; qualified use is prohibited | Retain native evidence; no endpoint. Allocating from a valid number alone falsifies the boundary | [F], [Q] |
 | Rolling average has the same numeric value as instantaneous temperature | Aggregate remains withheld | Numeric equality must not erase window semantics | [F] `mappings[2]` |
 | One circuit read fails while another field succeeds | Driver merges circuit fields non-destructively | Preserve partial last-known-good data and source/freshness; never zero missing fields or renew their receipt time | [G] `mergeCircuitSnapshotNonDestructive`, [M] native boundaries |
 | One-byte circuit status arrives for the calculated-flow label | Native catalog contradicts old f32 projection | Keep raw evidence, withhold temperature; accepting raw status as Celsius falsifies mapping | [N] circuits `0x0020`, [G] `refreshCircuits` |
@@ -207,7 +205,6 @@ No interface or state transition is implemented here.
 | Circuit pump runs while boiler pump does not | Circuit pump is not independent boiler evidence | No boiler pump/action fact from circuit observation | [M] selector assignment, [G] `mergeBoilerMirrorFieldsFromSnapshots` |
 | FM5 acquisition degrades, then coherent absence arrives | Transient reason retains last coherent state; structural withdrawal clears affected structure | Distinguish retained data from current evidence and absence; config-only cylinder data cannot resurrect it | [M] solar/cylinders, [G] `publishFM5Semantic`, `applyFM5Acquisition` |
 | Identity evidence is malformed, sparse matching, or directly conflicting | [Q] specifies reject-without-mutation, possible retention of existing direct proof, or atomic retirement respectively | These are qualification-contract transitions, not proof a current binding implements them; no supplied accepted proof exists to bootstrap from sparse input | [Q] `transition_contract` |
-| Caller supplies successful builds and an accepted-looking profile | Null reviewed profile pin denies before trust in caller fields | Denial remains; this inventory cannot promote profile admission | [L], [R] `evaluate` |
 
 The source mapping [F] preserves receipt and evaluation as separate axes;
 evaluation cannot replace receipt, and freshness uses elapsed monotonic time.
@@ -227,8 +224,7 @@ against supplied source views; link checks establish matching repository/path
 and cited content locally, not current network reachability or main freshness.
 
 - [L] [Binding SDK lock](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json): `sdk.data_model`, `target`, accepted profile pin and mapping owner.
-- [D] [SDK baseline](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md): existing electrical fixture and readiness boundary.
-- [R] [Production readiness](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py): `evaluate`, `validate_composition`.
+- [D] [SDK baseline](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md): the pinned SDK and the hosted adapter job.
 - [S] [SemReg thermal definitions](https://github.com/Project-Helianthus/helianthus-semreg/blob/main/semreg/v1/packs/thermal/definitions.go): `fields`, `services`, `capabilities`, `operations`.
 - [N] [B524 register catalog](https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/protocols/vaillant/ebus-vaillant-b524-register-map.md): system, native DHW, circuits, zones and family-specific evidence.
 - [P] [B524 wire contract](https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/protocols/vaillant/ebus-vaillant-b524.md): complete selectors, read-response correlation and inference limits on FLAGS.

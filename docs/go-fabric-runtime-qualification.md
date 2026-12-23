@@ -15,13 +15,8 @@ does not turn the proposed rows below into executed adapter evidence.
 
 ## Authority and current evidence
 
-The current [readiness evaluator](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py)
-only evaluates evidence. It creates no node, endpoint or fabric. Its reviewed
-lock has no accepted runtime composition-profile digest, so all current calls
-deny allocation before caller profile or build metadata can permit it. Changing
-caller metadata or producing passing harness results cannot change that decision.
-A future reviewed profile must match the reviewed lock and mapping, provide
-mandatory composition evidence, and have matching required build results.
+This contract creates no node, endpoint or fabric. Passing harness results admit
+no endpoint.
 
 The [SDK baseline](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md)
 describes a bounded upstream Electrical Sensor sample fixture. It does not
@@ -49,8 +44,7 @@ No such fact is introduced here. Public main links locate the reviewed sources;
 they are not evidence that a moving branch matches the reviewed lock. Links
 were compared with the supplied source documents offline, not fetched.
 
-**Current implementation:** fail-closed evidence evaluation and the documented
-upstream fixture boundary. **Offline implementation:** the [commissioning scenario model](fabrictest-scenario-adapter.md)
+**Current implementation:** the documented upstream fixture boundary. **Offline implementation:** the [commissioning scenario model](fabrictest-scenario-adapter.md)
 implements a bounded subset of commissioning and restart transitions for issue
 #34; A33 reporting remains separate. **Proposal:** the broader harness events,
 transitions, limits and scenarios below. **Missing evidence:** library sources,
@@ -69,8 +63,6 @@ credentials, real SDK node, Gateway operation or command relay is permitted.
 Allocation means a recorded mock allocation request only; endpoint slots are
 synthetic labels, never real Matter endpoint numbers. A mechanics-only fixture
 must not stub a successful admission decision into the production launcher.
-A separate admission-denial control records zero allocation requests under the
-current reviewed lock even when every mechanics scenario succeeds.
 
 Each run declares finite budgets before starting: endpoint slots E=2, pending
 allocation requests A=2, report queue Q=2, in-flight reports F=1, registered
@@ -157,7 +149,6 @@ completion boundary, without guessing unsupported APIs.
 
 | Scenario and input events | Observable result | Retained-state invariant | Required eventual adapter evidence |
 | --- | --- | --- | --- |
-| Admission control: current lock, accepted-looking caller metadata and passing mechanics summary; request publication. | Existing evaluator denies; zero production or mock-launcher allocation calls. Mechanics runs remain isolated. | No new identity, endpoint or fabric state; source state unchanged. | Trace from the real evaluator boundary and an allocation spy; no permissive replacement evaluator. |
 | Deterministic requests: supply K-a and K-b with preassigned slots slot-a and slot-b; submit intents in both orders; reverse completion order. Repeat with an empty ledger and two identical ordered input streams. | Restored requests retain supplied associations regardless of callback order; identical ordered streams yield identical request traces. For an empty ledger the declared deterministic scheduler assigns the first free synthetic slot before asynchronous completion. | No callback-order-dependent identity or cross-key slot reuse; no claim that different discovery orders produce the same fresh assignment. | Predeclared expected request/ledger trace, both completion schedules and an independent allocation spy. This mock ordering is not a Portal allocation algorithm. |
 | Duplicate intent: submit K-a twice before completion, then again after store success. Supply a conflicting record claiming its slot for K-b. | One pending request and one association for exact duplicates; conflict withholds affected publication. | No extra endpoint, waiter or token accumulation; valid unrelated records survive. | Request counts, token equality, conflict reason and resource high-water counters. |
 | Reordered and stale operations: create operation u-a, cancel it, then create u-b in the same generation; complete u-b before u-a. Repeat with stale failure after new success and duplicate completions. | Only the current operation may change state; stale/duplicate events are recorded and ignored except one-time cleanup. | u-a cannot overwrite u-b, free its slot or acknowledge its reports. | Barrier-controlled schedules, per-token cleanup counts and ledger/source snapshots. |
@@ -179,7 +170,6 @@ No combined adapter result is inferred from separate focused harness results.
 
 | Required row | Current source and focused test coverage | Missing planned adapter boundary |
 | --- | --- | --- |
-| Admission control | [Production evaluator](../runtime/production_readiness.py) and [readiness tests](../tests/test_production_readiness.py); commissioning `ProductionAllocations` is structural isolation only | Invoke actual evaluator with allocation spy; retain zero production allocation even after passing mechanics |
 | Deterministic requests | [Store](../qualification/storeharness/harness.go) Start/Begin validates supplied associations; [bridge](../candidates/bridge/candidate.go) Review checks history | Empty-ledger deterministic allocation, two request orders and reversed asynchronous completions; no current allocator |
 | Duplicate intent | Store Begin and [store tests](../qualification/storeharness/harness_test.go) TestPendingMismatchAndDetachedRead / TestBoundsAndDetachedState | Integrated intent deduplication before allocation, no duplicate waiters, conflict isolation |
 | Reordered and stale operations | Store Complete: TestCompletionEveryField / TestStaleRetryAndGeneration; [report](../qualification/reportharness/harness.go) Complete and [report tests](../qualification/reportharness/harness_test.go) TestReportHarnessIdentityFences | Cross-operation allocation/store/report schedules and exact one-time cleanup in SDK |

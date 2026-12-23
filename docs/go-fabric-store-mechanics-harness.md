@@ -150,8 +150,7 @@ supply the fixture ordering, not elapsed time.
 Manual source/claim/transition/loss/example/link review is required. Links above
 identify public source locations and were reviewed against local supplied source
 content, without fetching moving main. Passing this fixture does not supply a
-production composition profile or change the current fail-closed readiness
-rule. Full CI, independent review, adapter integration, native qualification,
+production composition profile. Full CI, independent review, adapter integration, native qualification,
 transport conformance, passive/live-fabric smoke, hardware acceptance and parent
 acceptance remain outside this run. No T01..T88 transport matrix is declared.
 No MCP or GraphQL envelope/parity, G5 D1-D5/O8, or eeBUS ownership changes occur.

@@ -1,33 +1,127 @@
 # Helianthus Matter Binding
 
-This is the public runtime owner for the Helianthus Matter output boundary. It
-owns Matter SDK selection, node and endpoint allocation, fabric-storage and
-commissioning integration, reporting integration, and the offline controller
-fixture. It does not own protocol-neutral semantics, Gateway native decoding,
-vendor protocol behavior, credentials, deployed nodes, or certification.
+This is the public runtime owner for the Helianthus Matter output boundary: the
+Matter bridge that shows the equipment SemReg knows to a Matter controller. It
+owns Matter SDK selection, node and endpoint composition, fabric storage,
+commissioning and reporting integration, and the offline controller tests. It
+does not own protocol-neutral semantics, Gateway native decoding, vendor
+protocol behavior, credentials, deployed nodes, or certification.
 
-The baseline is intentionally an admission layer, not a running production
-bridge. The currently accepted mapping supplies only `evse.ac.current`; it does
-not supply the mandatory Electrical Sensor composition facts. Therefore no
-Helianthus Electrical Sensor endpoint can be enabled by this repository today.
+The bridge is a development bridge: it uses test attestation and is not
+certified.
+
+## Devices
+
+The bridge is a Matter Aggregator (`0x000E`). Each resource it serves is one
+Bridged Node (`0x0013`) endpoint with the device type of its kind. The profiles
+are in [`targets/catalog`](targets/catalog/catalog.go).
+
+| Matter device type | Resource it stands for | A controller reads | A controller changes |
+| --- | --- | --- | --- |
+| Solar Power (`0x0017`) | inverter | alternating current power, voltage, current, frequency and generated energy | nothing |
+| Battery Storage (`0x0018`) | battery pack | charge, charge state, battery times, faults, power, current and energy | power adjustment |
+| Energy EVSE (`0x050C`) | charger | charger and supply state, charge current limits, session and imported energy, power | charging on and off, the user's maximum charge current, the vehicle efficiency, power adjustment |
+| Electrical Sensor (`0x0510`) | grid connection | power, frequency, imported and exported energy, phase voltage, current and harmonics | nothing |
+| Electrical Sensor (`0x0510`) | electrical circuit | no endpoint: the target maps no value for a circuit, and the report names the missing rows | nothing |
+| Thermostat (`0x0301`) | heating or cooling zone | temperature, setpoints, limits and mode | setpoints, setpoint limits, mode, setpoint raise and lower |
+| Water Heater (`0x050F`) | domestic hot water | temperature, target temperature, mode, boost state and heat demand | target temperature, mode, boost and cancel boost |
+| Heat Pump (`0x0309`) | heat generator | power, energy of a period and power adjustment state | power adjustment |
+| Pump (`0x0303`) | pump | running state, operation and control mode, ratings | on, off and toggle, operation mode |
+
+Endpoints of these types have parts of the types Power Source (`0x0011`),
+Electrical Sensor (`0x0510`) and Device Energy Management (`0x050D`) where
+their profile requires them.
+
+A value whose source states none is null where the attribute is nullable. A
+resource that lacks a value its device type requires gets no endpoint, and the
+report of the bridge names the row. The
+[target-profile pages](docs/target-profile/) state per device type which
+element feeds which attribute.
+
+One [publication rule](publication/rule.go) decides what is shown: an element
+is published when the target transforms it and
+[`publication/exclusions.json`](publication/exclusions.json) does not name it.
+The committed list is empty. See
+[publication and endpoint lifecycle](docs/PORTAL_ENDPOINT_LIFECYCLE.md).
+
+## How it runs in the gateway
+
+The bridge is a SemReg driver of kind `matter` that runs in the gateway
+process. The gateway links the factory
+[`driver.NewFactory`](driver/factory.go). There is no second executable and no
+gateway feed: the driver reads the shared SemReg data through the semantic input
+of its session and follows each commit. It writes nothing into SemReg except the
+operations a controller asks for.
+
+The factory installs these options. The gateway's own configuration can also
+enable the bridge, as the
+[composition page](docs/adoption/gateway-library-composition.md) describes.
+
+| Flag | Meaning |
+| --- | --- |
+| `-matter-library-enabled` | enable the bridge; default false |
+| `-matter-endpoint-store` | directory of the durable endpoint and fabric store; required when the bridge is enabled |
+| `-matter-listen` | UDP listen address; empty is the SDK's default |
+| `-matter-announce-off` | do not announce the bridge |
+| `-matter-announce-host-name` | announced host name; empty is the SDK's default |
+| `-matter-announce-interfaces` | comma-separated interfaces to announce on; empty is the SDK's default |
+
+The store directory holds the file `matter.sqlite` with the fabrics and the
+endpoint numbers. Keep it across restarts: a resource then keeps its endpoint
+number, also after it has been absent.
+
+## Control
+
+A written attribute or a command that has a mapped SemReg operation is sent
+through the scoped operations of the session. It succeeds only when the
+operation is confirmed by a correlated readback, and the controller then shows
+the value read back. A refused or unconfirmed operation answers with a failure.
+
+## Commissioning
+
+A bridge whose store holds no fabric opens its commissioning window when it
+starts. The SDK closes that window after 48 hours; a restart opens it again.
+
+| Setting | Value |
+| --- | --- |
+| Setup passcode | `20202021` |
+| Discriminator | `3840` |
+| Vendor id / product id | `0xFFF1` / `0x8001` |
+| Attestation | the SDK's test chain |
+
+These are public development values. A controller pairs with the bridge only if
+it accepts test attestation; see [attestation](docs/adoption/attestation.md).
+
+## Pinned lock
+
+[`sdk/matter-sdk.lock.json`](sdk/matter-sdk.lock.json) pins:
+
+- the go-fabric module, its release tag and its module zip checksum, on the
+  Matter 1.6.1 data model;
+- the Matter target document of helianthus-docs-semantic, by path and digest;
+- the digest of
+  [`targets/composition/profiles.json`](targets/composition/profiles.json), the
+  Electrical Sensor composition profile.
+
+[`tools/validate_lock.py`](tools/validate_lock.py) and the unit tests check these
+pins. They are repository checks; the running bridge does not read the lock.
+SemReg is pinned in [`go.mod`](go.mod).
+
+## Builds
+
+The bridge binary is the standalone gateway built without the `nomatter`
+profile, for linux/arm64 and for linux/arm with `GOARM=7`. The official add-on
+build carries no Matter code. The
+[reproducible build record](docs/reproducible-bridge-build.md) states what a
+recorded build run must show. This repository holds no recorded run.
 
 ## Adopted baseline
 
 Helianthus adopts [go-fabric](https://github.com/thingfabric/go-fabric), an
 Apache-2.0 pure-Go semantic port of matter.js, on its **Matter 1.6.1** data
 model. SDK selection is an owner decision, not qualification or certification.
-The full inventory includes storage, thermal/HVAC, PV, EVSE, metering,
-infrastructure, pumps, thermostats, valves/mixers and bridge composition; it is
-not reduced to an initial Electrical Sensor bridge.
 
-The checked-in [SDK lock](sdk/matter-sdk.lock.json) pins the go-fabric module
-path, release tag and module zip checksum from the module files. The strict
-validator rejects any other identity. The
-[hosted job](.github/workflows/sdk-baseline.yml) runs the Go adapter in module
-mode. A complete retained normative model corpus, a Linux arm64 build and an
-accepted production profile are not supplied by this documentation.
-
-See the [baseline](docs/SDK_BASELINE.md),
+See the [SDK baseline](docs/SDK_BASELINE.md),
 [full inventory reconciliation](docs/target-profile/inventory-completeness.md)
 and [named deferrals and snapshot gaps](docs/adoption/matter-161-deferred.md).
 Matter 1.7 remains draft direction for later pre-1.0 review; nothing is stable
@@ -43,43 +137,10 @@ The existing [contribution workflow](docs/adoption/upstream-contribution-workflo
 describes SDK consumption, local investigation and contributor rights separately;
 review of applicable terms and authorization for each contribution remain pending.
 
-## Fail-closed production admission
-
-`runtime.production_readiness.evaluate()` has no production-admission path in
-this revision. The admission baseline keeps
-`accepted_runtime_composition_profile_sha256` unset, so a matching invocation
-denies endpoint allocation, including calls that provide self-asserted
-`accepted` metadata or passed build JSON. The module pin is not that baseline.
-A future reviewed change may replace that unset state with an exact canonical
-profile digest, after which the unmodified admission baseline, matching
-independently verified SDK build result, and matching accepted profile would
-all be required. That profile must provide evidenced Descriptor
-and Power Topology composition plus Electrical Power Measurement `PowerMode`,
-`NumberOfMeasurementTypes`, a non-empty `Accuracy` list, and its nullable
-`ActivePower` fact. `ActiveCurrent` remains optional at the Matter target level.
-
-No accepted production composition profile is supplied here. The template is
-deliberately `proposed`, and cannot open the gate even if edited to assert
-acceptance. A future accepted profile must be backed by public native/SemReg
-evidence and separately reviewed with its exact digest added to the lock.
-
-The closure choices remain open: extend accepted native/SemReg evidence for the
-mandatory metadata; choose another standards-valid, evidence-backed target; or
-keep this mapping withheld. Sample metadata must never become Helianthus
-production semantics.
-
 ## Safety and non-claims
 
-This repository does not commission or join a real fabric, use production
-credentials, call a live Gateway, deploy a node, prove Matter conformance or
-certification, establish ecosystem interoperability, or qualify real hardware.
+The tests of this repository do not join a real fabric, use production
+credentials, call a live Gateway or deploy a node. This repository does not
+establish Matter conformance or certification, ecosystem interoperability, or
+qualification of real hardware.
 See [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Semantic snapshot source
-
-The Python semantic feed consumer is retired; this repository reads no gateway
-feed. The in-process Matter driver of the standalone gateway projects the shared
-semantic data directly
-([helianthus-gateway#1492](https://github.com/Project-Helianthus/helianthus-gateway/issues/1492)).
-No replacement reader is provided, and offers from the gateway cannot authorize
-allocation or commissioning here; readiness and allocation stay fail closed.

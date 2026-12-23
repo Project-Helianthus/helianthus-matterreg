@@ -133,9 +133,8 @@ alone is not a retained input or a successful remote check.
 
 Native protocol facts require their public native documentation contract before
 semantic or Matter mapping. Preserve provenance, qualification, freshness and
-partial last-known-good state without promotion. Production admission remains
-fail closed under the current reviewed lock's absent accepted composition profile;
-no triage record, local patch or passing fixture supplies admission authority.
+partial last-known-good state without promotion. No
+triage record, local patch or passing fixture admits an endpoint.
 eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 This process adds no device access, live writes, commissioning, deployment,

@@ -66,8 +66,7 @@ does not bound allocation by an external producer. The future adapter must enfor
 input object and byte limits before buffering, including malformed discovery
 batches, callback queues and payloads. The runner has no background tasks, sockets,
 mDNS, BLE, credentials, SDK node or production allocation port. Its zero allocation
-counter describes this structural isolation, not a spy on the production evaluator.
-The existing admission evaluator and lock remain unchanged and fail closed.
+counter describes this structural isolation.
 
 A real fabrictest adapter must first supply reviewed public library sources and
 map each proposed operation to the actual entry point, return/error boundary,
@@ -106,8 +105,7 @@ one pending callback, a 32-byte node-symbol cap and a two-record discovery input
 limit. They are fixture budgets, not product capacity or a bound on external/SDK
 buffers. The caller must account for every copied input and retained trace.
 Actual allocation, durable store reconciliation, CASE and integrated callback
-budgets remain unverified. The structural zero-allocation method must be paired
-with the separate actual-evaluator denial control before adapter qualification.
+budgets remain unverified.
 
 ## Evidence and remaining acceptance
 

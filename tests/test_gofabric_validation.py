@@ -211,10 +211,9 @@ class LockPinAcceptanceTest(unittest.TestCase):
     """The lock pins the go-fabric release in go.mod and accepts a roster and a profile pin."""
 
     def test_committed_lock_pins_the_go_mod_release_mapping_and_profile(self) -> None:
+        import hashlib
         import json
         import sys
-
-        from runtime.production_readiness import _composition_digest
 
         sys.path.insert(0, str(ROOT / "tools"))
         try:
@@ -232,7 +231,8 @@ class LockPinAcceptanceTest(unittest.TestCase):
         self.assertRegex(mapping["sha256"], r"^[0-9a-f]{64}$")
         profile = json.loads((ROOT / "targets" / "composition" / "profiles.json").read_text(encoding="utf-8"))
         self.assertEqual([entry["mapping"] for entry in profile["profiles"]], [mapping])
-        digest = _composition_digest(profile)
+        canonical = json.dumps(profile, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         self.assertEqual(lock["accepted_runtime_composition_profile_sha256"], digest)
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
 

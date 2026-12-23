@@ -110,7 +110,7 @@ returns evidence for an owner to reconcile; it neither removes nor refreshes
 the owner's partial last-known-good facts. Withholding does not turn old facts
 into fresh observations. MCP compatibility, GraphQL parity, Gateway native
 decoding and eeBUS output ownership are unchanged because no integration is
-added. Existing production admission remains fail closed and unchanged.
+added.
 
 ## Verification and review
 

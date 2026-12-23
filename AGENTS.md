@@ -3,7 +3,7 @@
 This public repository owns the Matter SDK boundary for Helianthus output
 bindings: SDK revision selection, node and endpoint allocation, fabric-storage
 integration, commissioning integration, reporting integration, controller
-fixtures, and the admission rule for a future production endpoint.
+fixtures, and the publication rule for the bridge's endpoints.
 
 It does not own protocol-neutral semantics, Gateway native decoding, vendor
 protocol behavior, Matter certification, production fabrics, credentials, or
@@ -70,7 +70,7 @@ Neither the unit tests nor the adapter commands establish production admission,
 interoperability or certification.
 
 Documentation is required for changed public ownership, Matter target semantics,
-readiness rules, fixtures, or safety boundaries. This repository has no declared
+publication rules, fixtures, or safety boundaries. This repository has no declared
 T01..T88 transport matrix. Physical or live-fabric smoke is outside normal CI.
 
 ## Safety and evidence
@@ -81,15 +81,14 @@ Do not commission a real device, join a real fabric, deploy a node, call a live
 Gateway operation, or perform a safety-relevant write without explicit operator
 confirmation at action time.
 
-The runtime admission code must fail closed. This revision has no production
-admission path: the reviewed lock has no accepted composition-profile digest,
-so no caller-provided metadata or build result can permit allocation. A future
-reviewed lock may pin an exact versioned composition profile only after it
-supplies all mandatory target facts and matching build evidence.
+The lock pins the go-fabric module, the mapping and the composition profile.
+`tools/validate_lock.py` and the unit tests check these pins; they are repository
+checks and no runtime gate. The bridge composes endpoints from the profiles of
+`targets/catalog`, behind the publication rule of `publication/`.
 
 ## Documentation destinations
 
-Keep binding ownership, the lock, fixture procedure, and readiness boundary in
+Keep binding ownership, the lock, fixture procedure, and publication rule in
 this repository. Put protocol-neutral semantic contracts in their explicit public
 owner and Matter target mappings in the public semantic documentation repository;
 do not copy private material here.

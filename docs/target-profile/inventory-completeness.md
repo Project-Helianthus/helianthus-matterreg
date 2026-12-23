@@ -20,8 +20,7 @@ retained normative model corpus and compatible accepted semantic target evidence
 are still missing; reported source identities below do not replace either.
 
 The [SDK baseline](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md)
-records a bounded Electrical Sensor fixture and the current mapping limitation:
-`evse.ac.current` alone does not supply the mandatory target composition.
+records the pinned SDK and the recorded source identities.
 A sample controller success does not prove native facts, full inventory coverage,
 a Helianthus endpoint, interoperability, certification, or physical qualification.
 
@@ -180,8 +179,8 @@ runtime result. Identifiers describe synthetic families and facts only.
 | Thermal modes: `(thermal.mode.zone, control, native-to-Matter observation, unresolved cooling component)` and `(thermal.mode.zone, control, native-to-Matter observation, unresolved heating component)`; provenance synthetic-native/thermal, service-b.cooling and service-b.heating | One synthetic Thermal service is assumed to evidence heating only. Its cooling capability is Unknown; shared service identity does not establish cooling support. | Keep separate rows and confidence claims. Heating still needs its own target mapping and closure; cooling is blocked for absent source evidence as well. Neither a shared service nor a target feature supplies cooling evidence. A future operation would require a separate direction row and native operation contract. |
 | Absent driver source: `(no element selected, no plane, native-to-Matter observation, unresolved target component)`; provenance unresolved-native/synthetic-family, unresolved fact | Register the driver group as awaiting inspection. Assume driver source and its public native fact contract are unavailable; no capability is invented. | Block the source sweep entry and join. This placeholder is not a counted representable fact, a negative representability proof, or a completed driver assessment. Reconcile its element and planes only after the source is inspected. |
 
-The EVSE mandatory list above is supported by the baseline and
-[readiness evaluator](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py).
+The EVSE mandatory list above is the Electrical Sensor composition gap that
+these inventories record.
 The full adopted normative data-model inspection is still required to establish exhaustive
 closure. The shared-reading and Thermal cases apply proposed identity and
 evidence rules; the metadata registry alone cannot prove their native facts.
@@ -318,11 +317,9 @@ hardware run is recorded.
 
 ## Runtime and lifecycle remain unchanged
 
-The current evaluator denies allocation before trusting caller metadata because
-the reviewed lock has no accepted composition-profile digest. Passing inventory
-review does not change the lock, accept a profile, fabricate build results, or
-invoke the evaluator. Future profile acceptance and matching build evidence
-remain separate work under the existing readiness contract.
+Passing inventory review does not change the lock, accept a profile or fabricate
+build results. Profile acceptance and matching build evidence remain separate
+work.
 
 The [Portal endpoint lifecycle contract](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/PORTAL_ENDPOINT_LIFECYCLE.md)
 keeps selection intent separate from allocation and preserves native evidence

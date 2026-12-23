@@ -120,7 +120,7 @@ checks. Semantic mapping acceptance, target mandatory-feature closure and librar
 support always remain `Unknown`; `ProductionAdmitted` always remains false.
 A read-derived command, including a setter for an effective target, is rejected
 by direction. No read result triggers a command or supports reversing a mapping.
-The existing reviewed lock and runtime fail-closed admission remain untouched.
+The existing reviewed lock remains untouched.
 
 Before any target claim, reviewers still need the exact selected Matter 1.6.1
 and go-fabric target definitions, compatible public docs-semantic mapping,

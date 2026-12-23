@@ -22,9 +22,7 @@ delivery. These claim labels remain separate from native qualification,
 availability, freshness and admission. A fake sink receipt establishes only that
 fixture boundary; it does not establish controller receipt or physical effect.
 
-The [production readiness evaluator](../runtime/production_readiness.py) remains
-unchanged and fail closed: the reviewed lock has no accepted composition-profile
-digest. No harness result or caller metadata permits production allocation.
+No harness result or caller metadata admits an endpoint.
 The [Portal lifecycle contract](PORTAL_ENDPOINT_LIFECYCLE.md) retains ownership of
 selection and durable association design. Protocol facts require the public
 native contract first, then semantic evidence and target mapping; this fixture

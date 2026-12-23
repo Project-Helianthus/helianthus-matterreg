@@ -14,11 +14,11 @@ to the pipeline that provisions the module. Old tag `v0.25.0`, new
 tag `v0.25.0` (no change). The `thingfabric.dev/go-fabric` module path is the one
 the repository's `go.mod` and the lock carry.
 
-**Superseded where they describe the earlier evaluator:** the evaluator and checker
-migration, rollback and ordering sections below record the transition plan as it
-was written. XX01 applied the evaluator and checker parts. Their statements that
-the profile pin and the mapping stay unset describe the committed state before the
-first complete endpoint writes them, not a permanent rule.
+**Superseded where they describe the state before the first composition:** the
+checker migration, rollback and ordering sections below record the transition
+plan as it was written. Their statements that the profile pin and the mapping
+stay unset describe the committed state before the first composition; the lock
+pins both now.
 
 The module requirement in `go.mod` is the current release, recorded in
 [Breaking changes absorbed by the installed module requirement](#breaking-changes-absorbed-by-the-installed-module-requirement).
@@ -27,10 +27,8 @@ provider `go-fabric`, module `thingfabric.dev/go-fabric`, release tag
 `v0.25.0`, and the module zip checksum from `go.sum`. The hosted workflow runs
 the Go adapter job only. `scripts/checkout_sdk.sh`,
 `scripts/run_upstream_fixture.sh` and `scripts/run_owned_group.sh` are not part
-of the tree. Admission in `runtime/production_readiness.py` is declared from the
-specification mapping and the pinned accepted composition profile, and checks the
-go-fabric module, release tag and checksum of the lock. The committed lock keeps
-the mapping and profile pins `null` until the first complete endpoint writes them.
+of the tree. The committed lock pins the mapping and the accepted composition
+profile; no code admits an endpoint from them.
 
 The sections after the breaking-change record were a proposal for an earlier
 tag. They are not a second pin. Where they name another tag, that tag is not
@@ -50,7 +48,7 @@ are separate from the missing/failed/unverified/pass states of the
 its `go` directive is `1.27.4`, the version that release's module file
 declares. The previous requirement was `v0.16.0`. `go.sum` records the
 release. No file inside go-fabric is changed. The lock records this requirement's
-module path, tag and zip checksum. The admission evaluator checks the same pin (see the consumer trace).
+module path, tag and zip checksum. `tools/validate_lock.py` checks the same pin (see the consumer trace).
 
 Each row is a breaking change the release notes mark between `v0.16.0` and
 `v0.22.2`, or a removal or comparability change those notes state in the same
@@ -115,7 +113,7 @@ risks.
 | Identity field | Proposed value | Grade and limit |
 | --- | --- | --- |
 | Provider | `go-fabric` | Owner decision. |
-| Module path | `thingfabric.dev/go-fabric` | Installed value. It matches the `module` directive for v0.25.0 and the exact value [`runtime/adoption_baseline.py`](../../runtime/adoption_baseline.py) accepts. |
+| Module path | `thingfabric.dev/go-fabric` | Installed value. It matches the `module` directive for v0.25.0 and `tools/validate_lock.py` requires it. |
 | Exact tag | `v0.25.0` | Installed module requirement. Not a qualification result. |
 | Module zip checksum | The `go.sum` line whose version is the tag alone | Installed. The lock must match that line, not the `go.mod` checksum line. |
 | `go.mod` checksum | The `go.sum` line whose version ends in `/go.mod` | Recorded by the module sum. It is not the lock checksum. |
@@ -136,7 +134,7 @@ All of these must hold before any file changes:
    [structural validator](../../qualification/tagtriage/record.go). The report's
    own source review claims no such record or validator run, so this applies to
    `v0.13.12` as well.
-5. The owner has explicitly authorized the otherwise forbidden lock, module, gate
+5. The owner has explicitly authorized the otherwise forbidden lock, module
    and workflow writes for this exact identity.
 
 ## Module checksum acquisition and verification
@@ -218,26 +216,18 @@ module closure instead of narrowing it by guesswork.
 ## Owner-only changes traced to current consumers
 
 The module requirement and the lock pin are installed. The table records the
-consumer trace. `runtime/production_readiness.py` compares a supplied lock with the
-committed go-fabric pin, checks the optional mapping and profile pins, and permits
-only with both pins set and matching. The committed profile pin is unset, so
-allocation is not permitted yet. Rows for `scripts/checkout_sdk.sh`,
+consumer trace. Rows for `scripts/checkout_sdk.sh`,
 `scripts/run_upstream_fixture.sh` and `scripts/run_owned_group.sh` describe
 files that are no longer in the tree. The hosted workflow keeps the adapter
 job and does not keep a second job.
 
 | Owner change | Current consumer | What the change must handle |
 | --- | --- | --- |
-| `sdk/matter-sdk.lock.json` records the module pin | `tools/validate_lock.py` checks it against `go.mod` and the zip checksum in `go.sum` | The admission module compares the lock's module, release tag and checksum with the committed pin, and its provider and Matter 1.6.1 model; it is migrated with the go-fabric pin (next row). |
+| `sdk/matter-sdk.lock.json` records the module pin | `tools/validate_lock.py` checks it against `go.mod` and the zip checksum in `go.sum` | The checker compares the lock's module, release tag and checksum with the module files, and requires the go-fabric provider and the Matter 1.6.1 model. |
 | Keep `go.mod` and `go.sum` at the repository root | Both files exist. `go.mod` requires go-fabric `v0.25.0` with Go `1.27.4`. Tagged packages under `sdkfabric/` import that module. | The lock change must keep the module path `github.com/Project-Helianthus/helianthus-matterreg` and must not retarget or remove the installed requirement. Whether a `GO111MODULE=off` command still applies stays a Hypothesis. |
-| Migrate `runtime/production_readiness.py` | Imported by `runtime/endpoint_selection.py`, `runtime/adoption_baseline.py` and the test modules below. Done for the go-fabric pin: `EXPECTED_LOCK`, the C++ build target list and the commit comparison are removed. | The evaluator rules below apply. |
 | `tools/validate_lock.py` checks the module pin | `.github/workflows/sdk-baseline.yml` runs it. `validate_workflow_pins` is unchanged. | Checkout and mapping-file options are not part of the checker. |
-| `runtime/adoption_baseline.py` accepts only the pinned identity | `tests/test_adoption_baseline.py` calls the real evaluator | Provider, module, release tag, checksum and model must equal the lock. Another tag is rejected. |
-| Update `tests/test_production_readiness.py` | Its fixtures use `lock["sdk"]["commit"]`, `target_commit`, a Matter 1.7 profile identifier and the legacy build target names | Map each assertion to a successor or retire it with a stated reason. Do not weaken any denial assertion. |
-| Update `tests/test_adoption_baseline.py` | Its real-API test loads the committed lock and builds composition and build evidence from the go-fabric module, release tag and checksum | Same rule. Its positive control must still pass, or the denial result proves nothing. |
 | `scripts/checkout_sdk.sh`, `scripts/run_upstream_fixture.sh` and `scripts/run_owned_group.sh` | No hosted step calls them | Removed with the second hosted job. |
-| Update `examples/runtime-composition.profile.json` | Documented as the required shape in `docs/SDK_BASELINE.md`; carries `target_commit`, the legacy mapping and Electrical Sensor revision 2 | Move to the new identity join. It stays `proposed` with missing evidence. |
-| Reconcile documents | `docs/SDK_BASELINE.md`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/adoption/matter-161-deferred.md`, `docs/adoption/reference-bridge.md`, `docs/adoption/gateway-library-composition.md`, `docs/PORTAL_ENDPOINT_LIFECYCLE.md`, `docs/go-fabric-build-qualification.md`, `docs/go-fabric-build-record-validator.md`, `docs/go-fabric-report-mechanics-harness.md`, `docs/go-fabric-runtime-qualification.md`, `docs/contribution-candidates/bridge.md`, `docs/contribution-candidates/eem.md` and the `docs/target-profile/` pages that cite the lock or evaluator | Each describes the lock as legacy or the evaluator's current shape. Re-read each one: "installed" must mean only the exact tag, never qualified. |
+| Reconcile documents | `docs/SDK_BASELINE.md`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/adoption/matter-161-deferred.md`, `docs/adoption/reference-bridge.md`, `docs/adoption/gateway-library-composition.md`, `docs/PORTAL_ENDPOINT_LIFECYCLE.md`, `docs/go-fabric-build-qualification.md`, `docs/go-fabric-build-record-validator.md`, `docs/go-fabric-report-mechanics-harness.md`, `docs/go-fabric-runtime-qualification.md`, `docs/contribution-candidates/bridge.md`, `docs/contribution-candidates/eem.md` and the `docs/target-profile/` pages that cite the lock | Each describes the lock as legacy. Re-read each one: "installed" must mean only the exact tag, never qualified. |
 
 Two consumers stay **out of this transition**. The gateway's default projection and
 feed cite the legacy target and need their own cutover with complete public target
@@ -246,7 +236,7 @@ and this transition does not change it.
 
 ## Proposed lock shape
 
-The installed lock keeps schema version 1, one zip checksum, and an unset
+The installed lock keeps schema version 1, one zip checksum, and a pinned
 mapping. The shape below was a hypothesis and is not installed:
 
 ```json
@@ -286,37 +276,16 @@ mapping. The shape below was a hypothesis and is not installed:
 - **Legacy fields:** `linux_app`, `controller`, `upstream_merge`, `data_model` and
   `blobs` have no successor. They describe the fork's checkout.
 
-## Evaluator and checker migration
+## Checker migration
 
-The migration must not carry over the three current behaviors below. The first two
-were observed by calling the unmodified code with synthetic locks; the third is
-read from source.
-
-| Current behavior | Required behavior after migration |
-| --- | --- |
-| `validate_build_evidence` and `validate_composition` raise `KeyError` on the new shape. `evaluate` is safe today only because it denies earlier. | Malformed or legacy-shaped input returns a denial with a reason. It never raises. |
-| A `null` mapping in both lock and composition produces no mapping reason, because the comparison only tests equality. | An absent mapping is itself a denial reason. |
-| Build evidence and composition join on one `sdk_commit` or `target_commit` value. | Both join on the exact `(module, release_tag, checksum)` tuple. A commit field is rejected as an unreviewed shape. |
-
-The following must also hold:
-
-- **Order:** keep the current order. Lock equality comes first, then the absent
-  profile pin, and caller-supplied fields are read only after both.
-- **Build targets:** retire `REQUIRED_BUILD_TARGETS`, because those are C++ build
-  products. The successor is the B1–B8 result for the same identity on both Linux
-  targets. The evaluator can compare that claim but cannot authenticate it.
-- **Copies of the pin:** the lock, `EXPECTED_LOCK` and `go.sum` each hold the pin.
-  The checker requires all three to agree. There is no "if `go.sum` exists" branch,
-  because that branch would fail open.
+- **Copies of the pin:** the lock and `go.sum` each hold the pin. The checker
+  requires them to agree. There is no "if `go.sum` exists" branch, because that
+  branch would fail open.
 - **Checker:** `tools/validate_lock.py` stays dependency-free. Its default run
-  checks the lock, the evaluator pair, the `go.mod` and `go.sum` entries and the
-  workflow pins, with no network. A new option takes a retained module cache,
-  recomputes both `h1` values and fails closed on anything missing. Its positive
-  control is a synthetic zip whose expected value comes from `dirhash`, not from
-  the checker's own code.
+  checks the lock, the `go.mod` and `go.sum` entries and the workflow pins, with
+  no network.
 
-The owner's change must add tests that vary each field below alone, with all other
-fields valid. None of these tests exists yet, so none has been executed.
+Tests vary each field below alone, with all other fields valid.
 
 | Field varied | Production mutation it must catch |
 | --- | --- |
@@ -324,12 +293,9 @@ fields valid. None of these tests exists yet, so none has been executed.
 | `sdk.module`, including case-only differences | Module compared case-insensitively or by prefix |
 | `sdk.release_tag` | Tag compared by major and minor only, or accepted as a range |
 | `sdk.checksum` | Zip checksum not compared, or `go.mod` checksum compared in its place |
-| `sdk.go_mod_checksum` | `go.mod` checksum not compared |
 | `sdk.model` name and version | Model omitted from the comparison |
-| `mapping`, absent and differing | Absent mapping treated as matching |
+| `mapping` shape | Extra or missing key accepted |
 | `target` revisions and identifiers | Target section omitted from the comparison |
-| `accepted_runtime_composition_profile_sha256`, with a forged value | Pin gate removed, or caller data trusted before it |
-| Evidence `module`, `release_tag` and `checksum`, one at a time | Evidence joined on fewer than all three |
 | `go.sum` entry removed or changed | Join skipped when the entry is absent |
 
 ## Fork lock retirement
@@ -357,38 +323,32 @@ rollback section.
 | 1. Answer | Owner | None | Tag and module question answered on the issue, plus write authorization. |
 | 2. Acquire and retain | Owner, separate verifier | None in this repository | Checksum steps agree; four manifests reconcile. |
 | 3. Triage | Owner | None in this repository | Retained-excerpt record passes the structural validator; a reviewer reconciles it. |
-| 4. Dry run | Owner | None | `evaluate_adoption_baseline` with the real values gives a valid proposal, `Unknown` provenance, all B rows `Unknown` and a production denial. |
-| 5. Semantic identity | Public semantic owner | None here | An accepted Matter 1.6.1 target identity is supplied, or `mapping` stays `null`. |
-| 6. Single change set | Owner | Every path in the trace table | One reviewable squash merge. See below. |
-| 7. Confirm denial | Owner | None | Validator passes; tests report nonzero counts; accepted-looking metadata with an allocation spy gives a denial and zero allocations. |
-| 8. Later work, each on its own trigger | Owner | Outside this transition | Hosted job, real adapter, qualification, consumer pins, feed cutover. |
+| 4. Semantic identity | Public semantic owner | None here | An accepted Matter 1.6.1 target identity is supplied, or `mapping` stays `null`. |
+| 5. Single change set | Owner | Every path in the trace table | One reviewable squash merge. See below. |
+| 6. Confirm | Owner | None | Validator passes; tests report nonzero counts. |
+| 7. Later work, each on its own trigger | Owner | Outside this transition | Hosted job, real adapter, qualification, consumer pins, feed cutover. |
 
-**Step 6 is a single change** because no partial order keeps the gate green. Review
-it in this order: lock and `go.mod`/`go.sum`, then evaluator, checker, tests,
-example profile, scripts and workflow, and finally documents. Merging only part of
-it leaves denial intact but the validator red.
+**Step 5 is a single change** because no partial order keeps the checks green.
+Review it in this order: lock and `go.mod`/`go.sum`, then checker, tests, scripts
+and workflow, and finally documents. Merging only part of it leaves the validator
+red.
 
 **`go mod tidy` removes a requirement that no package imports**, and no package
 imports go-fabric until the real adapter exists. Do not run it before then. The
 checker's `go.sum` and `go.mod` join catches an accidental removal.
 
-## Rollback to denial
+## Rollback
 
-**Denial does not depend on completing a rollback.** The profile pin stays `null`
-in every state of this transition, so production admission is denied whether the
-transition is untouched, half reviewed, merged or reverted.
-
-| State when the problem appears | Action | Resulting denial |
-| --- | --- | --- |
-| Steps 1–5, nothing merged | Stop. Retain the attempt and its failure. | Legacy lock unchanged; `null` profile pin denies. |
-| Step 6 in review | Close without merging. | Same. |
-| Step 6 merged | Revert the entire change set as one unit. Do not revert single files. | Legacy lock and evaluator pair restored; `null` profile pin denies. |
-| Step 6 merged and a later importer or consumer pin exists | Revert dependents first, then the change set. | A consumer without a factory stays unavailable, as the [composition contract](gateway-library-composition.md) requires; `null` profile pin denies. |
-| A later reviewed change has set a profile pin | First restore `null`, then proceed as above. | Pin gate denies before any caller data is read. |
+| State when the problem appears | Action |
+| --- | --- |
+| Steps 1–4, nothing merged | Stop. Retain the attempt and its failure. |
+| Step 5 in review | Close without merging. |
+| Step 5 merged | Revert the entire change set as one unit. Do not revert single files. |
+| Step 5 merged and a later importer or consumer pin exists | Revert dependents first, then the change set. A consumer without a factory stays unavailable, as the [composition contract](gateway-library-composition.md) requires. |
 
 Triggers include a checksum disagreement, a moved or retracted tag, loss of a
-retained input, a failed gate, a discovered rights problem and the owner withdrawing
-the selection.
+retained input, a failed check, a discovered rights problem and the owner
+withdrawing the selection.
 
 - **What rollback does not do:** it does not select another tag, fall back to a
   moving branch or re-accept the fork. The restored legacy lock is a record, not a
@@ -398,7 +358,7 @@ the selection.
   missing, failed or unverified as the build contract defines, and dependent rows
   reopen. Native evidence and partial last-known-good state are untouched, and no
   value becomes fresh.
-- **Confirmation:** rerun step 7 after any rollback, and record exits and counts.
+- **Confirmation:** rerun step 6 after any rollback, and record exits and counts.
   Zero executed tests is not a pass.
 
 ## Boundaries and remaining acceptance
@@ -414,7 +374,7 @@ deployment or upstream submission, and it authorizes none. Its offline evidence 
 limited to synthetic and public fixtures, in-memory loopback and injected time. It
 adds no real-bus transmit path and no production eBUS arming switch.
 
-Production admission is declared from the specification mapping and the pinned accepted composition profile; it permits nothing until the first complete endpoint writes both pins. eBUS MCP compatibility and GraphQL parity
+eBUS MCP compatibility and GraphQL parity
 are unchanged. No namespace or authorization gate is added before 0.9;
 authentication and authorization remain 0.11 roadmap work.
 

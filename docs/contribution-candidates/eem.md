@@ -76,8 +76,7 @@ Every outcome returns a detached native byte snapshot and the original reading
 metadata, including withheld values and loss flags. It neither replaces nor
 erases caller-owned partial last-known-good state and supplies no freshness
 transition. A valid vector is a separate detached value; it has no production
-admission or allocation path. The current [readiness boundary][readiness]
-continues to deny production allocation. Qualification, accepted semantic
+admission or allocation path. Qualification, accepted semantic
 mapping, target closure, library support, freshness and physical acceptance are
 independent outcomes. MCP and GraphQL paths are unchanged.
 
@@ -164,4 +163,3 @@ store result or runtime qualification. Those boundaries remain unverified.
 [pv]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/target-profile/photovoltaic.md
 [inventory]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/target-profile/inventory-completeness.md
 [native]: https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/main/protocols/sunspec/read-only-core-v1.md
-[readiness]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py

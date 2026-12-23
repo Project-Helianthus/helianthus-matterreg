@@ -17,19 +17,14 @@ Matter code, while a separately selected development build may include it.
 
 Support is declared from the specification mapping. The committed lock
 [`sdk/matter-sdk.lock.json`](../../sdk/matter-sdk.lock.json) pins the go-fabric
-`module`, `release_tag` and `checksum`, and the
-[readiness evaluator](../../runtime/production_readiness.py) checks that pin
-against the lock, the go-fabric build record, the accepted composition profile
-and the mapping the lock pins. Admission is from that specification mapping and
-the pinned accepted composition profile. A bench, hosted, fixture or
+`module`, `release_tag` and `checksum`, the mapping and the accepted composition
+profile; [`tools/validate_lock.py`](../../tools/validate_lock.py) and the unit
+tests check these pins. They are repository checks and no runtime gate: the
+bridge composes endpoints from the profiles of
+[`targets/catalog`](../../targets/catalog/catalog.go), behind the
+[publication rule](../../publication/rule.go). A bench, hosted, fixture or
 runtime-qualification run is a recorded level and does not hold a mapped
 endpoint or a launcher. Nothing here is stable before Helianthus 1.0.
-
-The committed lock keeps `mapping` and `accepted_runtime_composition_profile_sha256`
-`null`; the first composition and its mapping pin are written by the first
-complete endpoint. Until a reviewed profile and mapping pin exist, the evaluator
-gives a reason and permits nothing. A lock whose module, release tag or checksum
-differs from the committed pin is refused.
 
 Source provisioning and consumer pinning are separate boundaries. The real
 factory link and consumer pin are owned by the AA12/AA30 work; this companion
@@ -54,9 +49,8 @@ The public managed-driver constructor is
 `github.com/Project-Helianthus/helianthus-matterreg/driver.NewFactory`. It is
 implemented by the bridge node work that follows this page. The gateway
 composition imports only this constructor, in the exact operator-approved
-profile file. The factory uses every resource kind accepted by the embedded
-composition loader. The current embedded composition contains only the
-Electrical Sensor pilot.
+profile file. The factory uses every resource kind of
+[`targets/catalog`](../../targets/catalog/catalog.go).
 
 The contract is the zero-argument `func NewFactory() *factory`. The returned
 concrete factory implements `semreg/v1/driver.Factory` and declares the
@@ -65,10 +59,14 @@ SemReg publication family. The factory also owns
 `BindFlags(*flag.FlagSet) func() (enabled bool, options semdriver.Config)` for
 the enabled profile. `BindFlags` binds on the existing pre-parse flag set and
 reads the returned ordinary enablement and opaque options after parse. It
-installs exactly two options:
+installs these options:
 
-- `-matter-library-enabled`, the explicit enablement switch (existing default false); and
-- `-matter-endpoint-store`, the path of the persistent endpoint and fabric state store.
+- `-matter-library-enabled`, the explicit enablement switch (default false);
+- `-matter-endpoint-store`, the directory of the persistent endpoint and fabric store;
+- `-matter-listen`, the UDP listen address;
+- `-matter-announce-off`, which turns the announcement off;
+- `-matter-announce-host-name`, the announced host name; and
+- `-matter-announce-interfaces`, the announced interfaces, separated by commas.
 
 Standalone `OutputBindings.Matter` stays effective and enables the bridge when no
 flag is passed. Official nomatter registers neither option. Direct construction
@@ -91,8 +89,7 @@ The following are contract states, not newly defined MCP or GraphQL fields.
 | State | Required behavior | Allocation and evidence limits |
 | --- | --- | --- |
 | Disabled | Neither enablement input is enabled: standalone configured enablement is off and the explicit switch is false. | Zero binding factory calls, SDK allocations and fabric-store allocations. No launcher, listener, commissioning or report dispatch. |
-| Unavailable | An enablement input is on, but the evaluator gives a reason: the lock, mapping pin, profile pin, build record or composition is absent or mismatched. Expose the reason. | Zero factory calls and zero SDK or store allocation; no fallback sample, permissive adapter or automatic retry into production. |
-| Admitted | The evaluator permits: the pinned mapping, the accepted composition profile and the matching go-fabric module, release tag and checksum agree. | Allocation is the caller's bounded step. A fixture, bench, hosted or runtime-qualification run is a recorded level and blocks nothing. |
+| Enabled | An enablement input is on. The host plans one instance with its store directory. | A fixture, bench, hosted or runtime-qualification run is a recorded level and blocks nothing. |
 
 AA17 specifies a narrow injected binding factory and a shared snapshot and
 evaluation port. These are requirements, not invented go-fabric API names. AA27
