@@ -92,6 +92,53 @@ starts. The SDK closes that window after 48 hours; a restart opens it again.
 These are public development values. A controller pairs with the bridge only if
 it accepts test attestation; see [attestation](docs/adoption/attestation.md).
 
+## Reading a bridge from a check
+
+[`cmd/bridge-read`](cmd/bridge-read/main.go) joins one bridge on the same
+computer and prints what a controller reads there, so that a host can check its
+bridge without Matter code of its own. It runs from the module cache at the
+version of this module that the host pins:
+
+```bash
+go run github.com/Project-Helianthus/helianthus-matterreg/cmd/bridge-read \
+    -address 127.0.0.1:5540 -passcode 20202021 -timeout 1m \
+    -device-type SolarPower -attribute ElectricalPowerMeasurement/ActivePower
+```
+
+Outside such a module, append `@<version>` to the package path.
+
+| Flag | Meaning |
+| --- | --- |
+| `-address` | loopback IP address and UDP port of the bridge, as `127.0.0.1:5540` or `[::1]:5540`; required. A host name and every other address are refused |
+| `-passcode` | setup passcode; required |
+| `-discriminator` | discriminator, 0 to 4095; accepted and not compared, because the bridge is reached by its address |
+| `-timeout` | time limit of the whole call; default `1m` |
+| `-device-type` | only the endpoints of this device type, by name or number, and their parts; default all endpoints |
+| `-attribute` | `cluster/attribute`, each by name or number (decimal or `0x`); repeat for more than one |
+
+Each line of the output is one JSON object, one for each value:
+
+```json
+{"endpoint":4,"device_types":[{"id":1296,"name":"ElectricalSensor"}],"part_of":{"endpoint":2,"device_types":[{"id":23,"name":"SolarPower"},{"id":19,"name":"BridgedNode"}]},"cluster":"ElectricalPowerMeasurement","cluster_id":144,"attribute":"ActivePower","attribute_id":8,"value":-4200000}
+```
+
+`part_of` names the device whose part the endpoint is. `value` is the Matter
+value: a null value is `null`, and a structure is an object keyed by its field
+numbers. A call without `-attribute` prints one line for each endpoint, without
+a value.
+
+The program waits until each named attribute is on at least one of the
+endpoints, and asks again while nothing answers. It exits 0 after it printed the
+values. It exits 1 with a message on standard error when the bridge does not
+answer or refuses the passcode, or when a named attribute is on no endpoint
+within the time limit, and 2 for a call it refuses.
+
+It joins as a new controller, sends from a loopback address only, uses no DNS-SD,
+trusts the SDK's test attestation chain only, and keeps its own store in a
+temporary directory that it removes. The bridge keeps
+the fabric of the run, and a bridge that holds a fabric opens no commissioning
+window: each run needs a bridge whose store holds no fabric.
+
 ## Pinned lock
 
 [`sdk/matter-sdk.lock.json`](sdk/matter-sdk.lock.json) pins:

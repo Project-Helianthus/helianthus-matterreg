@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A host checks its bridge with the program `cmd/bridge-read`: it joins one
+  bridge at a loopback address with the setup passcode, reads the endpoints with
+  their device types and the named attributes, and prints one JSON line for each
+  value.
+
 - A controller lists a battery, a charger, a heat pump and a hot water circuit
   that do not report each value that Matter asks for. A battery without a fault
   list has an empty one, or one `Unspecified` entry while its protection is active
