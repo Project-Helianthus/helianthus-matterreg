@@ -56,13 +56,17 @@ func Rows(part string) []composition.AttributeRow {
 		moment(0x0023, "evse.target.next_start"), moment(0x0024, "evse.target.next_target_time"),
 		energy(itself, 0x0025, "evse.target.next_required_energy"),
 		partrows.OrNull(itself.Rounded(0x0026, "evse.target.next_state_of_charge", "ratio_to_percent", 0, 100)),
+		// The fact is in metres for each joule, the attribute in kilometres for
+		// each kilowatt-hour, times 1000. 65535 is the null of a uint16.
+		partrows.OrNull(itself.Rounded(0x0027, "evse.vehicle.approximate_efficiency",
+			"metre_per_joule_to_metre_per_kilowatt_hour", 0, math.MaxUint16-1)),
 		partrows.Declared(0x0040, nil),
 		partrows.OrNull(session.Rounded(0x0041, "evse.session.duration", "second", 0, math.MaxUint32)),
 		energy(session, 0x0042, "evse.energy.session"),
 	)
 }
 
-// Commands returns the commands and the write that have a SemReg operation.
+// Commands returns the commands and the writes that have a SemReg operation.
 // EnableDischarging has none here, because it needs the feature V2X.
 func Commands(part string) []composition.CommandRow {
 	supply := func(id uint32, encoder, symbol string) composition.CommandRow {
@@ -78,6 +82,11 @@ func Commands(part string) []composition.CommandRow {
 			PartKey: part, ClusterID: Table().ClusterID, ElementID: 0x0009, Operation: "evse.operation.set_user_maximum_charge_current",
 			Capability: "evse.capability.set_user_maximum_charge_current",
 			Argument:   "evse.limit.user_maximum_charge_current", InverseEncoder: command.InverseChargeCurrent,
+		},
+		{
+			PartKey: part, ClusterID: Table().ClusterID, ElementID: 0x0027, Operation: "evse.operation.set_vehicle_efficiency",
+			Capability: "evse.capability.set_vehicle_efficiency",
+			Argument:   "evse.vehicle.approximate_efficiency", InverseEncoder: command.InverseVehicleEfficiency,
 		},
 	}
 }

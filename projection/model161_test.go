@@ -775,8 +775,8 @@ func TestAA03RosterPin(t *testing.T) {
 			currentOnly++
 		}
 	}
-	if shared != 1226 || historicalOnly != 0 || currentOnly != 0 {
-		t.Fatalf("catalog cohorts: %d shared, %d historical only, %d current only; want 1226, 0, 0",
+	if shared != 1228 || historicalOnly != 0 || currentOnly != 0 {
+		t.Fatalf("catalog cohorts: %d shared, %d historical only, %d current only; want 1228, 0, 0",
 			shared, historicalOnly, currentOnly)
 	}
 	t.Logf("%d frozen roster rows; five-pack catalog cohorts: %d shared, %d historical only, %d current only",

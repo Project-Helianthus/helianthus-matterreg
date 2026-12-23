@@ -275,6 +275,8 @@ phase is published.
 | `ActivePower`, `Frequency` | `infrastructure.power.pcc`, `infrastructure.ac.frequency` | null |
 | `CumulativeEnergyImported`, `CumulativeEnergyExported` | `infrastructure.energy.import`, `infrastructure.energy.export` of the one meter | null |
 | `ActivePower`, `Voltage`, `ActiveCurrent` of `phase` | `infrastructure.ac.active_power`, `infrastructure.ac.voltage`, `infrastructure.ac.current` of the phase | null |
+| `HarmonicCurrents` of `phase`, in milliamperes | `infrastructure.ac.harmonic_current` of the phase, one entry for each harmonic order | not served |
+| `HarmonicPhases` of `phase`, in millidegrees | `infrastructure.ac.harmonic_phase` of the phase, one entry for each harmonic order | not served |
 | `Accuracy` | `infrastructure.accuracy.*` of the one meter, by measurement type | the widest range the data model admits |
 
 **Sign.** Import is positive in Matter. `infrastructure.power.pcc` and
@@ -284,6 +286,15 @@ the premises, with the sign reference
 exporting connection reads negative. A value that its source publishes with
 `quality.reason.direction_unstated` is null, and the report of the bridge names
 it.
+
+**Harmonics.** A phase that publishes a harmonic current has the feature
+Harmonics, one that publishes a harmonic phase angle has PowerQuality, and the
+other phases have neither. The entries are in ascending order of
+`infrastructure.dimension.harmonic_order`. A phase angle is positive where the
+phase leads. An order without a usable value has no entry. An order outside 1 to
+255 has none either and is named in the report. A list with no usable entry is
+null. So is a list with more than 25 entries, the most the data model admits,
+which the report names.
 
 **Fold and loss.** The meter (`infrastructure.dimension.meter`) folds into the
 endpoint of the connection as a declared identity loss.

@@ -119,7 +119,7 @@ func TestCatalogCommandsSitAtMountedClusters(t *testing.T) {
 	}
 	for kind, want := range map[string]int{
 		"resource.zone": 8, "resource.domestic_hot_water": 6, "resource.pump": 4, "resource.heat_generator": 2,
-		"resource.evse": 5, "resource.battery_pack": 2,
+		"resource.evse": 6, "resource.battery_pack": 2,
 	} {
 		if commands[kind] != want {
 			t.Errorf("%s has %d commands, want %d", kind, commands[kind], want)

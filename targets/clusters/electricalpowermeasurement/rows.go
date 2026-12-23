@@ -2,6 +2,8 @@ package electricalpowermeasurement
 
 import (
 	"fmt"
+	"math"
+	"slices"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/partrows"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
@@ -16,13 +18,62 @@ const (
 )
 
 // Sensor is one electrical sensor: the kind of its current, the measurement
-// types of its Accuracy list in their order, the source of their figures and the
-// rows of its values.
+// types of its Accuracy list in their order, the source of their figures, the
+// rows of its values and the facts of its harmonics. The zero Harmonics names
+// none.
 type Sensor struct {
-	Direct   bool
-	Types    []uint16
-	Accuracy partrows.Accuracy
-	Values   []composition.AttributeRow
+	Direct    bool
+	Types     []uint16
+	Accuracy  partrows.Accuracy
+	Values    []composition.AttributeRow
+	Harmonics Harmonics
+}
+
+// Harmonics names the elements of the harmonics of a subject: the current and
+// the phase angle of each harmonic, told apart by the dimension Order.
+type Harmonics struct {
+	Of                    partrows.Subject
+	Order, Current, Phase string
+}
+
+// The attributes of the harmonics and the FeatureMap bits they need.
+const (
+	attrHarmonicCurrents uint32 = 0x000F
+	attrHarmonicPhases   uint32 = 0x0010
+
+	featureAlternating  uint32 = 1 << 1
+	featureHarmonics    uint32 = 1 << 3
+	featurePowerQuality uint32 = 1 << 4
+
+	// harmonicEntries is the most entries a list of harmonics holds, and
+	// maximumOrder the largest order an entry states.
+	harmonicEntries = 25
+	maximumOrder    = math.MaxUint8
+)
+
+func (h Harmonics) rows() []composition.AttributeRow {
+	list := func(attribute uint32, element, encoder string, feature uint32) composition.AttributeRow {
+		row := partrows.OrNull(h.Of.Rounded(attribute, element, encoder, -partrows.Limit, partrows.Limit))
+		row.Each, row.Maximum, row.WithFeature = h.Order, harmonicEntries, feature
+		row.Series = &composition.Series{Index: "Order", Value: "Measurement", Minimum: 1, Maximum: maximumOrder}
+		return row
+	}
+	return []composition.AttributeRow{
+		list(attrHarmonicCurrents, h.Current, "ampere_to_milliampere", featureHarmonics),
+		list(attrHarmonicPhases, h.Phase, "radian_to_millidegree", featurePowerQuality),
+	}
+}
+
+// features makes the FeatureMap row of an alternating current sensor claim
+// Harmonics and PowerQuality where its part has a fact of them.
+func (h Harmonics) features(row composition.AttributeRow) composition.AttributeRow {
+	row.Origin, row.Require, row.Declared = composition.OriginFeatures, featureAlternating, int(featureAlternating)
+	row.Detail = "alternating current, and the harmonics the sensor publishes"
+	row.Features = []composition.FeatureRule{
+		{Mask: featureHarmonics, Elements: []string{h.Current}, At: attrHarmonicCurrents},
+		{Mask: featurePowerQuality, Elements: []string{h.Phase}, At: attrHarmonicPhases},
+	}
+	return row
 }
 
 // Rows returns the rows of the sensor at part. A list whose figures have no
@@ -45,7 +96,17 @@ func (s Sensor) Rows(part string) []composition.AttributeRow {
 			rows = append(rows, s.Accuracy.Members(0x0002, fmt.Sprintf("[%d].", i), id, symbolOf(id), -partrows.Limit)...)
 		}
 	}
-	return partrows.Cluster{Table: Table(), Features: []string{feature}}.State(part, append(rows, s.Values...)...)
+	rows = append(rows, s.Values...)
+	harmonics := s.Harmonics.Order != ""
+	if harmonics {
+		rows = append(rows, s.Harmonics.rows()...)
+	}
+	out := partrows.Cluster{Table: Table(), Features: []string{feature}}.State(part, rows...)
+	if harmonics {
+		at := slices.IndexFunc(out, func(r composition.AttributeRow) bool { return r.AttributeID == 0xFFFC })
+		out[at] = s.Harmonics.features(out[at])
+	}
+	return out
 }
 
 func symbolOf(id uint16) string {

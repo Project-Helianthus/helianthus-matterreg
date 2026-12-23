@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- A controller reads how long a battery pack lasts and when it is full, the
+  harmonic currents and harmonic phase angles of each phase of a grid connection,
+  and the efficiency of the vehicle of a charger, in the units of Matter:
+  seconds, milliamperes, millidegrees and metres for each kilowatt-hour. An
+  attribute without a source value is null or, for harmonics, not served. The
+  storage facts of a pack come before its equipment facts for the two times. The
+  SemReg pin moves to the revision with the units of these quantities.
+  `composition.AttributeRow` gains `FallbackSource` and `Series`,
+  `composition.FeatureRule` gains `At`, and the FeatureMap of a row of
+  `OriginFeatures` starts from its `Declared` bits.
+- A controller writes the efficiency of the vehicle of a charger, which is sent
+  as `evse.operation.set_vehicle_efficiency`. A write of null succeeds where null
+  is served and fails where a value is served.
+
 - A controller reads the alternating current power of each inverter, charger,
   battery pack and grid connection, and of their phases, with import positive:
   generation and export are negative, charging is positive and discharging

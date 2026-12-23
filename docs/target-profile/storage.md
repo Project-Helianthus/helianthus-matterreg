@@ -168,7 +168,8 @@ Solar Power and Temperature Sensor are not mounted.
 | Attribute | Element | Without a fact |
 | --- | --- | --- |
 | `BatPercentRemaining` | `storage.state.soc` | null |
-| `BatVoltage`, `BatTimeRemaining`, `BatTimeToFullCharge`, `BatChargingCurrent` | `equipment.power.battery_voltage`, `.battery_time_remaining`, `.battery_time_to_full`, `.battery_charging_current` | null |
+| `BatVoltage`, `BatChargingCurrent` | `equipment.power.battery_voltage`, `.battery_charging_current` | null |
+| `BatTimeRemaining`, `BatTimeToFullCharge`, in seconds | `storage.state.time_remaining`, `.time_to_full` of the pack; where the pack publishes none, `equipment.power.battery_time_remaining`, `.battery_time_to_full` | null |
 | `BatCapacity` | `equipment.power.battery_capacity` | no endpoint |
 | `BatChargeLevel`, `BatReplacementNeeded` | `storage.status.charge_level`, `storage.status.replacement_needed` | no endpoint |
 | `ActiveBatFaults`, `ActiveBatChargeFaults` | `storage.status.faults`, `storage.status.charge_faults` | no endpoint |

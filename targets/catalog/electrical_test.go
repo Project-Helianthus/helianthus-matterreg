@@ -66,6 +66,12 @@ func rowText(t *testing.T, row composition.AttributeRow) string {
 	add(len(row.Entries) != 0, "entries", row.Entries)
 	add(row.Each != "", "each", row.Each)
 	add(row.Maximum != 0, "maximum", row.Maximum)
+	add(row.Fallback != "", "fallback", row.Fallback)
+	add(row.FallbackSource != nil, "fallback_source", row.FallbackSource)
+	add(row.Series != nil, "series", row.Series)
+	add(row.WithFeature != 0, "with_feature", row.WithFeature)
+	add(len(row.Features) != 0, "features", row.Features)
+	add(row.Require != 0, "require", row.Require)
 	return line
 }
 
@@ -97,8 +103,9 @@ func profileText(t *testing.T, profile composition.Profile) []string {
 	}
 	parts(profile.Parts, "")
 	for _, row := range profile.Commands {
-		out = append(out, fmt.Sprintf(" command %q %04X/%04X %s %s %s %s %s",
-			row.PartKey, row.ClusterID, row.ElementID, row.Operation, row.Capability, row.Argument, row.InverseEncoder, row.Symbol))
+		// A command without a symbol ends at its inverse encoder.
+		out = append(out, strings.TrimRight(fmt.Sprintf(" command %q %04X/%04X %s %s %s %s %s",
+			row.PartKey, row.ClusterID, row.ElementID, row.Operation, row.Capability, row.Argument, row.InverseEncoder, row.Symbol), " "))
 	}
 	return out
 }

@@ -77,7 +77,7 @@ func (f facts) source(row composition.AttributeRow) composition.AttributeRow {
 		return row
 	}
 	if found, _ := f.stating(row); len(found) == 0 {
-		row.Element = row.Fallback
+		return row.FromFallback()
 	}
 	return row
 }
@@ -303,7 +303,9 @@ func listMember(row composition.AttributeRow) (list, member string) {
 }
 
 // collectLists builds each list that has one entry per value of a dimension. An
-// entry without a usable value for one of its members is left out.
+// entry without a usable value for one of its members is left out. A Series
+// without a usable entry has no value while the resource publishes a fact of it,
+// which leaves it null.
 func (f facts) collectLists(resource *Resource, role string, rows []composition.AttributeRow) {
 	members := map[Selector][]composition.AttributeRow{}
 	for _, row := range rows {
@@ -316,6 +318,7 @@ func (f facts) collectLists(resource *Resource, role string, rows []composition.
 	for selector, rows := range members {
 		list := f.entriesOf(resource, role, rows)
 		switch {
+		case len(list) == 0 && rows[0].Series != nil && len(matching(rows[0], f.own)) > 0:
 		case len(list) == 0:
 			resource.Absent[selector] = struct{}{}
 		case len(list) > rows[0].Maximum:
@@ -330,6 +333,9 @@ func (f facts) entriesOf(resource *Resource, role string, rows []composition.Att
 	entries := map[string]map[string]any{}
 	for _, row := range rows {
 		_, member := listMember(row)
+		if row.Series != nil {
+			member = row.Series.Value
+		}
 		byIndex := map[string][]graph.LensFact{}
 		for _, fact := range matching(row, f.own) {
 			if index, ok := dimensionOf(fact.Key, row.Each); ok {
@@ -359,9 +365,17 @@ func (f facts) entriesOf(resource *Resource, role string, rows []composition.Att
 		}
 	}
 	sort.Slice(indexes, func(i, j int) bool { return indexes[i].Cmp(indexes[j]) < 0 })
-	list := make([]any, len(indexes))
-	for i, index := range indexes {
-		list[i] = entries[index.String()]
+	list := make([]any, 0, len(indexes))
+	for _, index := range indexes {
+		entry := entries[index.String()]
+		if series := rows[0].Series; series != nil {
+			if !index.IsInt64() || index.Int64() < series.Minimum || index.Int64() > series.Maximum {
+				resource.refuse(role, rows[0], fmt.Errorf("%w: %s %s", ErrBounds, series.Index, index))
+				continue
+			}
+			entry[series.Index] = index.Int64()
+		}
+		list = append(list, entry)
 	}
 	return list
 }
@@ -386,9 +400,14 @@ func number(v any) (int64, bool) {
 
 // featuresOf returns the FeatureMap a row of OriginFeatures states.
 func featuresOf(role string, row composition.AttributeRow, admitted fed, known func(Selector) (any, bool)) uint32 {
-	var features uint32
-	published := func(element string) bool { return admitted(Selector{}, element) }
+	base, _ := row.Declared.(int)
+	features := uint32(base)
 	for _, rule := range row.Features {
+		var at Selector
+		if rule.At != 0 {
+			at = Selector{PartRole: role, ClusterID: row.ClusterID, AttributeID: rule.At}
+		}
+		published := func(element string) bool { return admitted(at, element) }
 		set := slices.ContainsFunc(rule.Elements, published)
 		for _, group := range rule.And {
 			set = set && slices.ContainsFunc(group, published)

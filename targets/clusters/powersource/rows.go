@@ -37,6 +37,14 @@ func WiredRows(part string, facts bool, description string) []composition.Attrib
 	return partrows.Cluster{Table: Table(), Features: []string{"WIRED"}}.State(part, append(source(facts, 0, description), current)...)
 }
 
+// orUnit makes the battery fact of the equipment pack feed a row where the
+// resource publishes none of the row's own element.
+func orUnit(row composition.AttributeRow, element string) composition.AttributeRow {
+	row.Fallback = power + element
+	row.FallbackSource = &composition.FactSource{PackID: unit.Pack, PackVersion: unit.Version, Dimension: unit.Dimension}
+	return partrows.OrNull(row)
+}
+
 // BatteryRows returns the rows of the rechargeable battery that pack names. The
 // data model conforms BatTimeToFullCharge, BatChargingCurrent and
 // ActiveBatChargeFaults to RECHG, so the feature is set besides BAT.
@@ -51,7 +59,7 @@ func BatteryRows(part string, pack partrows.Subject) []composition.AttributeRow 
 	rows := append(source(true, 1, "Battery"),
 		partrows.OrNull(unit.Rounded(0x000B, power+"battery_voltage", "volt_to_millivolt", 0, math.MaxUint32-1)),
 		partrows.OrNull(pack.Rounded(0x000C, "storage.state.soc", "ratio_to_half_percent", 0, 200)),
-		partrows.OrNull(unit.Rounded(0x000D, power+"battery_time_remaining", "second", 0, math.MaxUint32-1)),
+		orUnit(pack.Rounded(0x000D, "storage.state.time_remaining", "second", 0, math.MaxUint32-1), "battery_time_remaining"),
 		pack.Coded(0x000E, "storage.status.charge_level", map[string]uint64{"ok": 0, "warning": 1, "critical": 2}),
 		pack.Fact(0x000F, "storage.status.replacement_needed", "boolean"),
 		partrows.OrDeclared(unit.Coded(0x0010, power+"battery_replaceability", map[string]uint64{
@@ -62,7 +70,7 @@ func BatteryRows(part string, pack partrows.Subject) []composition.AttributeRow 
 		partrows.OrDeclared(unit.Coded(0x001A, power+"battery_charge_state", map[string]uint64{
 			"unknown": 0, "charging": 1, "full": 2, "not_charging": 3,
 		}), 0),
-		partrows.OrNull(unit.Rounded(0x001B, power+"battery_time_to_full", "second", 0, math.MaxUint32-1)),
+		orUnit(pack.Rounded(0x001B, "storage.state.time_to_full", "second", 0, math.MaxUint32-1), "battery_time_to_full"),
 		partrows.OrDeclared(unit.Fact(0x001C, power+"battery_functional_while_charging", "boolean"), true),
 		partrows.OrNull(unit.Rounded(0x001D, power+"battery_charging_current", "ampere_to_milliampere", 0, math.MaxUint32-1)),
 		entries(0x001E, "storage.status.charge_faults", "unspecified", "ambient_too_hot", "ambient_too_cold",

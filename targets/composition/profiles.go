@@ -92,12 +92,14 @@ type Range struct{ Minimum, Maximum int64 }
 // FeatureRule sets the bits of Mask where the resource publishes one of the
 // Elements, or where one of the attributes of the same cluster has one of the
 // values given for it. With And, the resource must also publish one element of
-// each of its groups.
+// each of its groups. With At, an element counts only where the part itself has
+// a fact of it for that attribute of the same cluster.
 type FeatureRule struct {
 	Mask     uint32
 	Elements []string
 	Values   []AttributeValues
 	And      [][]string
+	At       uint32
 }
 
 // AttributeValues names an attribute of the same cluster and some of its values.
@@ -160,6 +162,18 @@ type Each struct {
 	Path []Hop
 }
 
+// FactSource is the pack, version and subject dimension of the facts of an
+// element.
+type FactSource struct{ PackID, PackVersion, Dimension string }
+
+// Series is a list with one entry for each value of the dimension Each of its
+// row. Index names the member of an entry that holds that value, which is inside
+// Minimum and Maximum, and Value the member that holds the fact.
+type Series struct {
+	Index, Value     string
+	Minimum, Maximum int64
+}
+
 // AttributeRow is one typed attribute source, or the source of one member of a
 // list or structure attribute.
 //
@@ -176,7 +190,11 @@ type Each struct {
 //   - Own: only a fact of the resource itself feeds the row, never one of a
 //     resource it contains.
 //   - Fallback: the element that feeds the row where the resource publishes no
-//     fact of Element.
+//     fact of Element. It is a fact of the same pack and dimension, or of those
+//     of FallbackSource.
+//   - Series: the attribute is a list built from the facts of one element, at
+//     most Maximum entries; see the type. It is null where none of them has a
+//     usable value.
 //   - Qualifiers: further dimensions the fact key must carry.
 //   - Round: the value is taken to the nearest step, a tie to the even one, and
 //     refused outside these bounds. Without it only an exact value is encoded.
@@ -195,7 +213,8 @@ type Each struct {
 //     Field then has "[]" in place of an index. An entry needs all its members.
 //   - Zone: the element that names the time zone of the meter of the resource.
 //
-// A row of OriginFeatures needs one of the bits of Require. A declared row with
+// A row of OriginFeatures has the bits of Declared and those its Features set,
+// and needs one of the bits of Require. A declared row with
 // ByFeatures has the value given for the FeatureMap of its cluster. Both is the
 // value of a row of OriginSides with more than one side on.
 type AttributeRow struct {
@@ -221,26 +240,37 @@ type AttributeRow struct {
 	DimensionValue string
 	Symbols        map[string]uint64
 
-	Own         bool
-	Fallback    string
-	Qualifiers  []Qualifier
-	Round       *Range
-	Absent      string
-	WithFeature uint32
-	Limit       *Limit
-	Record      *Record
-	Choices     string
-	Entries     []Entry
-	Minimum     int
-	Each        string
-	Maximum     int
-	Zone        string
-	Via         []Hop
-	Sign        *Sign
-	Features    []FeatureRule
-	Require     uint32
-	ByFeatures  map[uint32]any
-	Both        uint64
+	Own            bool
+	Fallback       string
+	FallbackSource *FactSource
+	Series         *Series
+	Qualifiers     []Qualifier
+	Round          *Range
+	Absent         string
+	WithFeature    uint32
+	Limit          *Limit
+	Record         *Record
+	Choices        string
+	Entries        []Entry
+	Minimum        int
+	Each           string
+	Maximum        int
+	Zone           string
+	Via            []Hop
+	Sign           *Sign
+	Features       []FeatureRule
+	Require        uint32
+	ByFeatures     map[uint32]any
+	Both           uint64
+}
+
+// FromFallback returns the row as its Fallback element feeds it.
+func (r AttributeRow) FromFallback() AttributeRow {
+	r.Element = r.Fallback
+	if source := r.FallbackSource; source != nil {
+		r.PackID, r.PackVersion, r.Dimension = source.PackID, source.PackVersion, source.Dimension
+	}
+	return r
 }
 
 // ReportName names a missing mandatory row.
@@ -484,6 +514,8 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 		out[i].Symbols = maps.Clone(rows[i].Symbols)
 		out[i].ByFeatures = maps.Clone(rows[i].ByFeatures)
 		out[i].Qualifiers = slices.Clone(rows[i].Qualifiers)
+		out[i].FallbackSource = clonePointer(rows[i].FallbackSource)
+		out[i].Series = clonePointer(rows[i].Series)
 		out[i].Round = clonePointer(rows[i].Round)
 		out[i].Limit = clonePointer(rows[i].Limit)
 		out[i].Record = clonePointer(rows[i].Record)
