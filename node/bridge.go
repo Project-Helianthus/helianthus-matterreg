@@ -85,6 +85,9 @@ type Resource struct {
 	ValueRefusals []ValueRefusal
 
 	facts facts
+	// unrelated says that the configured lens does not reach the resource from
+	// its roots. A new endpoint of such a resource is added after the others.
+	unrelated bool
 	// conditional holds, for the rows with conditions, the value that one which
 	// holds gives, or nil where that cannot be told.
 	conditional map[Selector]*Value
@@ -667,6 +670,9 @@ func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans ma
 	}
 	sort.Slice(additions, func(i, j int) bool {
 		a, c := additions[i].resource, additions[j].resource
+		if a.unrelated != c.unrelated {
+			return c.unrelated
+		}
 		if a.Class != c.Class {
 			return a.Class < c.Class
 		}

@@ -236,7 +236,9 @@ func (o observed) Fact(element string) (semreg.Value, bool) { return o.facts.val
 // what it would show. It takes no lock of the bridge: a command can run while the
 // bridge is being refreshed.
 func (b *Bridge) observe(ctx context.Context, ref graph.CutRef, mount *Mount) (command.Observed, error) {
-	resources, err := b.readResources(ctx, b.cfg.Input, ref)
+	// The device of the mount is read from itself where the roots of the
+	// configured lens do not lead to it.
+	resources, err := b.readResources(ctx, b.cfg.Input, ref, []semreg.ResourceID{semreg.ResourceID(mount.Ref)})
 	if err != nil {
 		return nil, err
 	}

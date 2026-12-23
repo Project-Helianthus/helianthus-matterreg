@@ -52,7 +52,8 @@ type Config struct {
 	// Lens is the lens request Refresh retrieves for every cut it reads.
 	Lens graph.LensRequest
 	// Join are the lens requests Refresh retrieves besides Lens from the same
-	// cut. They add facts to the resources Lens reaches and no resource.
+	// cut. They add facts and relations and no device: the devices are the
+	// resources of the cut whose kind has a profile.
 	Join []graph.LensRequest
 }
 
