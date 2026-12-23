@@ -846,3 +846,26 @@ func TestPartsOfOneDeviceTypeAreNumbered(t *testing.T) {
 		t.Fatalf("numbers %v, want %v", got, want)
 	}
 }
+
+// Mutations caught: a group not required, one element of a group not enough, a
+// group counted without an element of the rule.
+func TestAFeatureNeedsOneElementOfEachGroup(t *testing.T) {
+	row := composition.AttributeRow{ClusterID: 0x0201, Features: []composition.FeatureRule{
+		{Mask: 4, Elements: []string{"a.one", "a.two"}, And: [][]string{{"a.three"}, {"a.four", "a.five"}}},
+	}}
+	for name, tc := range map[string]struct {
+		elements []string
+		want     uint32
+	}{
+		"first of each":             {[]string{"a.one", "a.three", "a.four"}, 4},
+		"second element and member": {[]string{"a.two", "a.three", "a.five"}, 4},
+		"no element of the rule":    {[]string{"a.three", "a.four"}, 0},
+		"no first group":            {[]string{"a.one", "a.four"}, 0},
+		"no second group":           {[]string{"a.one", "a.three"}, 0},
+	} {
+		admitted := func(_ Selector, element string) bool { return slices.Contains(tc.elements, element) }
+		if got := featuresOf("", row, admitted, func(Selector) (any, bool) { return nil, false }); got != tc.want {
+			t.Errorf("%s: %#x, want %#x", name, got, tc.want)
+		}
+	}
+}

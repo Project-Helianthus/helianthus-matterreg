@@ -98,9 +98,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, v
 			return err
 		}
 	}
-	cut, err := d.input.Capture(ctx, driver.Filter{})
+	cut, err := d.capture(ctx)
 	if err != nil {
-		return fmt.Errorf("command: capture: %w", err)
+		return err
 	}
 	if rule.observed || unlessShown != nil {
 		if asked.seen, err = d.look(ctx, cut); err != nil {
@@ -110,16 +110,49 @@ func (d *Dispatcher) dispatch(ctx context.Context, row composition.CommandRow, v
 	if unlessShown != nil && asked.shown(*unlessShown) {
 		return nil
 	}
+	steps := []step{{row: asked.row, arguments: arguments}}
 	if rule.observed {
-		if arguments, err = observedArguments(rule, &asked); err != nil {
+		if steps, err = observedSteps(rule, asked); err != nil {
 			return err
 		}
 	}
-	request, err := d.request(cut, asked.row)
+	return d.run(ctx, cut, steps)
+}
+
+func (d *Dispatcher) capture(ctx context.Context) (driver.SemanticCut, error) {
+	cut, err := d.input.Capture(ctx, driver.Filter{})
+	if err != nil {
+		return cut, fmt.Errorf("command: capture: %w", err)
+	}
+	return cut, nil
+}
+
+// run requests every step. A step after the first is requested on a cut of its
+// own, with the revisions the step before it left. A refused step does not keep
+// back the others; the first error is returned.
+func (d *Dispatcher) run(ctx context.Context, cut driver.SemanticCut, steps []step) error {
+	var failed error
+	for i, s := range steps {
+		var err error
+		if i > 0 {
+			cut, err = d.capture(ctx)
+		}
+		if err == nil {
+			err = d.one(ctx, cut, s)
+		}
+		if failed == nil {
+			failed = err
+		}
+	}
+	return failed
+}
+
+func (d *Dispatcher) one(ctx context.Context, cut driver.SemanticCut, s step) error {
+	request, err := d.request(cut, s.row)
 	if err != nil {
 		return err
 	}
-	request.Arguments = arguments
+	request.Arguments = s.arguments
 	return d.send(ctx, request)
 }
 
@@ -135,13 +168,17 @@ func (d *Dispatcher) look(ctx context.Context, cut driver.SemanticCut) (Observed
 	return seen, nil
 }
 
-// observedArguments turns the value into arguments. Where the resource does not
-// publish the fact the row sets, the row's fallback operation takes its place.
-func observedArguments(rule rule, asked *ask) ([]semreg.TypedField, error) {
-	if fallback := asked.row.Fallback; fallback != nil && !asked.seen.Published(asked.row.Argument) {
-		asked.row.Operation, asked.row.Capability, asked.argument = fallback.Operation, fallback.Capability, fallback.Argument
+// observedSteps turns the value into the steps of the rule.
+func observedSteps(rule rule, asked ask) ([]step, error) {
+	if rule.steps != nil {
+		return rule.steps(asked)
 	}
-	return rule.arguments(*asked)
+	asked = asked.of(asked.row)
+	arguments, err := rule.arguments(asked)
+	if err != nil {
+		return nil, err
+	}
+	return []step{{row: asked.row, arguments: arguments}}, nil
 }
 
 func (d *Dispatcher) send(ctx context.Context, request driver.OperationRequest) error {

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- A heating zone that publishes a cooling setpoint and a cooling mode cools: its
+  Thermostat has the Cooling feature, alone or next to Heating, with the cooling
+  setpoint and limits, and with AutoMode and the dead band where the zone does
+  both. `SystemMode` and `ControlSequenceOfOperation` follow both sides. The
+  cooling setpoint, its limits, `SystemMode` and the setpoint raise and lower
+  command reach the SemReg operations of each side, and a refused request is
+  reported while the attributes follow the values read back. A zone now needs the
+  mode as well as the setpoint of a side to have that side. A published pair of
+  setpoints is served as published. The 1.6.1 ledger no longer withholds the
+  cooling items of a zone. `composition.CommandRow` gains `Other`,
+  `composition.FeatureRule` gains `And`, and `composition.AttributeRow` gains
+  `ByFeatures`, `Both` and the origin `OriginSides`.
+
 - A controller sees each inverter as Solar Power, each battery pack as Battery
   Storage, each charger as Energy EVSE and each grid connection as an Electrical
   Sensor, with their power source, sensor and energy management parts and the

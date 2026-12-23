@@ -217,7 +217,7 @@ func fill(p *partRows, servers []uint32, rows []composition.AttributeRow, admitt
 		selector := Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}
 		if row.Field != "" {
 			fields[selector] = append(fields[selector], row)
-		} else if row.Origin == composition.OriginFields {
+		} else if row.Origin == composition.OriginFields || row.Origin == composition.OriginSides {
 			composed[selector] = true
 		}
 		if row.Origin == composition.OriginFeatures {
@@ -310,6 +310,10 @@ func placeFields(p *partRows, row composition.AttributeRow, fields []composition
 		return fmt.Errorf("%s is built from its fields and has no field row", row.ReportName())
 	}
 	dynamic := dynamicRow{Selector: Selector{PartRole: p.Role, ClusterID: row.ClusterID, AttributeID: row.AttributeID}, Row: row}
+	if row.Origin == composition.OriginSides {
+		placeSides(p, dynamic, fields, admitted)
+		return nil
+	}
 	var missing []string
 	for _, field := range wholeLists(fields) {
 		selector := dynamic.Selector
@@ -339,6 +343,32 @@ func placeFields(p *partRows, row composition.AttributeRow, fields []composition
 	return nil
 }
 
+// placeSides places an attribute built from one fact for each side the cluster
+// has. A side without its fact withholds it.
+func placeSides(p *partRows, dynamic dynamicRow, fields []composition.AttributeRow, admitted fed) {
+	var missing []string
+	for _, field := range fields {
+		if field.WithFeature&p.Features[field.ClusterID] == 0 {
+			continue
+		}
+		selector := dynamic.Selector
+		selector.Field = field.Field
+		if admitted(selector, field.Element) {
+			dynamic.Fields = append(dynamic.Fields, field)
+		} else {
+			missing = append(missing, field.ReportName())
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		p.Missing = append(p.Missing, missing...)
+	case len(dynamic.Fields) == 0:
+		// No feature: the FeatureMap row reports it.
+	default:
+		p.Dynamic = append(p.Dynamic, dynamic)
+	}
+}
+
 // wholeLists puts one field row, the list itself, in place of the rows that are
 // members of a list with one entry per dimension value.
 func wholeLists(fields []composition.AttributeRow) []composition.AttributeRow {
@@ -366,6 +396,13 @@ func place(p *partRows, row composition.AttributeRow, admitted fed) error {
 	case composition.OriginDeclared:
 		if row.Field != "" {
 			return nil
+		}
+		if row.ByFeatures != nil {
+			declared, ok := row.ByFeatures[p.Features[row.ClusterID]]
+			if !ok {
+				return nil
+			}
+			row.Declared = declared
 		}
 		if row.AttributeID == attrFeatureMap {
 			features, err := toUint(row.Declared)
@@ -452,6 +489,9 @@ func resolve(row dynamicRow, values map[Selector]Value) (any, bool, error) {
 		v, err := convertRow(row.Row, row.Row.Declared)
 		return v, err == nil, err
 	}
+	if row.Row.Origin == composition.OriginSides {
+		return resolveSides(row, values)
+	}
 	if row.Fields == nil {
 		value, ok := values[row.Selector]
 		if !ok {
@@ -497,6 +537,32 @@ func resolve(row dynamicRow, values map[Selector]Value) (any, bool, error) {
 		return nil, false, nil
 	}
 	v, err := modelValue(row.ClusterID, row.AttributeID, flatten(tree))
+	return v, err == nil, err
+}
+
+// resolveSides joins the codes of the sides. It reports false while one side has
+// no usable value.
+func resolveSides(row dynamicRow, values map[Selector]Value) (any, bool, error) {
+	code, on := uint64(0), 0
+	for _, field := range row.Fields {
+		selector := row.Selector
+		selector.Field = field.Field
+		value, ok := values[selector]
+		if !ok || value.Null {
+			return nil, false, nil
+		}
+		side, err := toUint(value.Value)
+		if err != nil {
+			return nil, false, fmt.Errorf("field %s: %w", field.Field, err)
+		}
+		if side != 0 {
+			code, on = side, on+1
+		}
+	}
+	if on > 1 {
+		code = row.Row.Both
+	}
+	v, err := convertRow(row.Row, code)
 	return v, err == nil, err
 }
 

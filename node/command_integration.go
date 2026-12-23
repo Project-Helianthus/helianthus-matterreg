@@ -77,8 +77,10 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 			mark = &vetoMark{}
 		}
 		mark.asked = true
-		if srv.MatterClusterID() == thermostat.ClusterID && attrID == thermostat.AttrControlSequenceOfOperation {
-			// The server takes a write of any valid value and keeps its own.
+		if srv.MatterClusterID() == thermostat.ClusterID &&
+			(attrID == thermostat.AttrControlSequenceOfOperation || attrID == thermostat.AttrMinSetpointDeadBand) {
+			// The server takes a write of any valid value and keeps its own. No
+			// operation sets the dead band.
 			return nil
 		}
 		row, ok := byID[attrID]
@@ -86,7 +88,14 @@ func mountCommands(ref driver.NodeRef, srv contract.ClusterServer, rows []compos
 			return ErrUnmapped
 		}
 		begin()
-		err := write(row, dispatcher.Write(ctx, row, value))
+		dispatch := dispatcher.Write
+		if server, ok := srv.(*thermostatServer); ok && server.holds(attrID) {
+			// The SDK's server compares a write with a value it does not serve.
+			dispatch = func(ctx context.Context, row composition.CommandRow, value any) error {
+				return dispatcher.Change(ctx, row, attrID, value)
+			}
+		}
+		err := write(row, dispatch(ctx, row, value))
 		mark.confirmed = err == nil
 		return err
 	})

@@ -92,6 +92,9 @@ func (f facts) encodeCandidate(row composition.AttributeRow, candidate semreg.Fa
 	switch row.Encoder {
 	case encoderLocalMidnight, encoderObservationTime:
 		return f.encodeTime(row, candidate.Times)
+	case encoderKelvinToDeciKelvin:
+		// A difference of temperatures, so without the offset of a temperature.
+		return scale("unit.kelvin", 10, 1).encode(*candidate.Value, row.Round)
 	}
 	if row.Choices != "" {
 		choices, ok := f.value(row.Choices)
@@ -383,8 +386,12 @@ func number(v any) (int64, bool) {
 // featuresOf returns the FeatureMap a row of OriginFeatures states.
 func featuresOf(role string, row composition.AttributeRow, admitted fed, known func(Selector) (any, bool)) uint32 {
 	var features uint32
+	published := func(element string) bool { return admitted(Selector{}, element) }
 	for _, rule := range row.Features {
-		set := slices.ContainsFunc(rule.Elements, func(element string) bool { return admitted(Selector{}, element) })
+		set := slices.ContainsFunc(rule.Elements, published)
+		for _, group := range rule.And {
+			set = set && slices.ContainsFunc(group, published)
+		}
 		for _, values := range rule.Values {
 			value, ok := known(Selector{PartRole: role, ClusterID: row.ClusterID, AttributeID: values.AttributeID})
 			if n, isNumber := number(value); ok && isNumber && slices.Contains(values.Values, uint64(n)) {
@@ -398,10 +405,59 @@ func featuresOf(role string, row composition.AttributeRow, admitted fed, known f
 	return features
 }
 
+// MinSetpointDeadBand is in steps of 0.1 kelvin.
+const encoderKelvinToDeciKelvin = "kelvin_to_decikelvin"
+
+// featureAutoMode is the FeatureMap bit of a thermostat with AutoMode.
+const featureAutoMode uint32 = 1 << 5
+
+// deadBandShift is the number of setpoint steps a declared absolute limit of a
+// thermostat with AutoMode moves for each step of its dead band.
+var deadBandShift = map[uint32]int64{
+	thermostat.AttrAbsMaxHeatSetpointLimit: -10,
+	thermostat.AttrAbsMinCoolSetpointLimit: 10,
+}
+
+// deadBandOf returns MinSetpointDeadBand of a thermostat with AutoMode and 0 for
+// any other part. A published dead band that the two setpoints do not keep
+// counts as not published.
+func deadBandOf(rows *partRows, values map[Selector]any) (int64, error) {
+	if rows.Features[thermostat.ClusterID]&featureAutoMode == 0 {
+		return 0, nil
+	}
+	setpoint := func(attribute uint32) (int64, bool) {
+		return number(values[Selector{PartRole: rows.Role, ClusterID: thermostat.ClusterID, AttributeID: attribute}])
+	}
+	for _, row := range rows.Dynamic {
+		if row.ClusterID != thermostat.ClusterID || row.AttributeID != thermostat.AttrMinSetpointDeadBand {
+			continue
+		}
+		band, ok := number(values[row.Selector])
+		heating, isHeating := setpoint(thermostat.AttrOccupiedHeatingSetpoint)
+		cooling, isCooling := setpoint(thermostat.AttrOccupiedCoolingSetpoint)
+		if ok && isHeating && isCooling && cooling-heating >= band*10 {
+			return band, nil
+		}
+		declared, err := convertRow(row.Row, row.Row.Declared)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", row.Row.ReportName(), err)
+		}
+		values[row.Selector] = declared
+		band, _ = number(declared)
+		return band, nil
+	}
+	return 0, nil
+}
+
 // applyLimits drops each limit that would exclude the value it limits: the
-// attribute then has its declared value or is not served. It then drops each user
-// limit outside the absolute limit that is left, which takes its place.
+// attribute then has its declared value or is not served. A declared absolute
+// limit of a thermostat with AutoMode moves by the dead band. It then drops each
+// user limit outside the absolute limit that is left, which takes its place.
 func applyLimits(rows *partRows, values map[Selector]any) error {
+	band, err := deadBandOf(rows, values)
+	if err != nil {
+		return err
+	}
 	served := rows.Dynamic[:0]
 	for _, row := range rows.Dynamic {
 		if row.Row.Limit != nil {
@@ -409,6 +465,7 @@ func applyLimits(rows *partRows, values map[Selector]any) error {
 			of.AttributeID = row.Row.Limit.Of
 			limit, isLimit := number(values[row.Selector])
 			value, isValue := number(values[of])
+			isDeclared := row.Absent
 			if isLimit && isValue && excludes(limit, value, row.Row.Limit.Upper) {
 				if row.Row.Declared == nil {
 					delete(values, row.Selector)
@@ -418,7 +475,13 @@ func applyLimits(rows *partRows, values map[Selector]any) error {
 				if err != nil {
 					return fmt.Errorf("%s: %w", row.Row.ReportName(), err)
 				}
-				values[row.Selector] = declared
+				values[row.Selector], isDeclared = declared, true
+			}
+			if shift := deadBandShift[row.AttributeID]; isDeclared && band != 0 && shift != 0 && row.ClusterID == thermostat.ClusterID {
+				declared, _ := number(values[row.Selector])
+				if values[row.Selector], err = convertRow(row.Row, declared+shift*band); err != nil {
+					return fmt.Errorf("%s: %w", row.Row.ReportName(), err)
+				}
 			}
 		}
 		served = append(served, row)
