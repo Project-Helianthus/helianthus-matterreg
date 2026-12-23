@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"sync/atomic"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"thingfabric.dev/go-fabric/cluster"
 	"thingfabric.dev/go-fabric/cluster/spec"
 	"thingfabric.dev/go-fabric/cluster/spec/energyevse"
 	"thingfabric.dev/go-fabric/cluster/spec/groups"
@@ -317,36 +319,81 @@ func stored(matterType string, nullable bool, value Value) (any, error) {
 	return convert(matterType, value.Value)
 }
 
-// limitOf names the absolute limit that takes the place of a user limit of the
-// heating setpoint.
+// limitOf names the absolute limit that takes the place of a user limit of a
+// setpoint.
 var limitOf = map[uint32]uint32{
 	thermostat.AttrMinHeatSetpointLimit: thermostat.AttrAbsMinHeatSetpointLimit,
 	thermostat.AttrMaxHeatSetpointLimit: thermostat.AttrAbsMaxHeatSetpointLimit,
+	thermostat.AttrMinCoolSetpointLimit: thermostat.AttrAbsMinCoolSetpointLimit,
+	thermostat.AttrMaxCoolSetpointLimit: thermostat.AttrAbsMaxCoolSetpointLimit,
+}
+
+// pairedAttributes are the setpoints, their limits and the dead band, which the
+// SDK's server holds to each other across the two sides of AutoMode.
+var pairedAttributes = []uint32{
+	thermostat.AttrAbsMinHeatSetpointLimit, thermostat.AttrAbsMaxHeatSetpointLimit,
+	thermostat.AttrAbsMinCoolSetpointLimit, thermostat.AttrAbsMaxCoolSetpointLimit,
+	thermostat.AttrOccupiedCoolingSetpoint, thermostat.AttrOccupiedHeatingSetpoint,
+	thermostat.AttrMinHeatSetpointLimit, thermostat.AttrMaxHeatSetpointLimit,
+	thermostat.AttrMinCoolSetpointLimit, thermostat.AttrMaxCoolSetpointLimit,
+	thermostat.AttrMinSetpointDeadBand,
+}
+
+// pairedWrites are the pairedAttributes a controller writes.
+var pairedWrites = []uint32{
+	thermostat.AttrOccupiedCoolingSetpoint, thermostat.AttrOccupiedHeatingSetpoint,
+	thermostat.AttrMinHeatSetpointLimit, thermostat.AttrMaxHeatSetpointLimit,
+	thermostat.AttrMinCoolSetpointLimit, thermostat.AttrMaxCoolSetpointLimit,
 }
 
 // thermostatServer is the SDK's thermostat without the optional attributes no
 // row states. The SDK's server always has the setpoint limits and the
 // calibration of the temperature.
+//
+// With AutoMode the SDK's server moves a setpoint or a limit of one side to keep
+// the dead band from the other. That rule is for a write of a controller; a
+// published pair is served as it is, so the values of pairedAttributes are held
+// here and not in the SDK's server, which would also check a write against the
+// values it holds. A write of one of them reaches the write veto alone.
 type thermostatServer struct {
 	*thermo.ThermostatServer
 	repeated repeats
 	hidden   map[uint32]bool
 	// settling begins a write and returns what ends it; nil without command rows.
 	settling func() func()
+
+	mu sync.RWMutex
+	// published holds the values served for pairedAttributes; nil without
+	// AutoMode.
+	published map[uint32]any
+	changes   cluster.AttributeChanges
+	veto      func(context.Context, uint32, any) error
+}
+
+// SetBeforeWrite implements spec.BeforeWriteSetter.
+func (s *thermostatServer) SetBeforeWrite(veto func(context.Context, uint32, any) error) {
+	s.veto = veto
+	s.ThermostatServer.SetBeforeWrite(veto)
 }
 
 func newThermostat(features uint32, initial map[uint32]any) (*thermostatServer, error) {
 	// The cluster's own defaults, until the values of the rows are set.
 	server, err := thermo.New(thermo.ThermostatConfig{
 		Features: features, InitialHeatingSetpoint: 2000, AbsMinHeatSetpointLimit: 700, AbsMaxHeatSetpointLimit: 3000,
+		InitialCoolingSetpoint: 2600, AbsMinCoolSetpointLimit: 1600, AbsMaxCoolSetpointLimit: 3200,
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := &thermostatServer{ThermostatServer: server, hidden: map[uint32]bool{}}
+	if features&featureAutoMode != 0 {
+		out.published = map[uint32]any{}
+	}
 	for _, id := range []uint32{
 		thermostat.AttrAbsMinHeatSetpointLimit, thermostat.AttrAbsMaxHeatSetpointLimit,
 		thermostat.AttrMinHeatSetpointLimit, thermostat.AttrMaxHeatSetpointLimit,
+		thermostat.AttrAbsMinCoolSetpointLimit, thermostat.AttrAbsMaxCoolSetpointLimit,
+		thermostat.AttrMinCoolSetpointLimit, thermostat.AttrMaxCoolSetpointLimit,
 		thermostat.AttrLocalTemperatureCalibration,
 	} {
 		if _, stated := initial[id]; !stated {
@@ -368,7 +415,54 @@ func (s *thermostatServer) SetAttributes(values map[uint32]any) error {
 			values[user] = value
 		}
 	}
-	return s.ThermostatServer.SetAttributes(values)
+	if s.published == nil {
+		return s.ThermostatServer.SetAttributes(values)
+	}
+	paired := map[uint32]any{}
+	for _, id := range pairedAttributes {
+		value, ok := values[id]
+		if !ok {
+			continue
+		}
+		n, isNumber := number(value)
+		if !isNumber {
+			return fmt.Errorf("thermostat: attribute 0x%04X takes no %T", id, value)
+		}
+		if id == thermostat.AttrMinSetpointDeadBand {
+			paired[id] = int8(n)
+		} else {
+			paired[id] = int16(n)
+		}
+		delete(values, id)
+	}
+	if err := s.ThermostatServer.SetAttributes(values); err != nil {
+		return err
+	}
+	s.publish(paired)
+	return nil
+}
+
+// publish serves the values and reports the attributes they change.
+func (s *thermostatServer) publish(values map[uint32]any) {
+	var changed []uint32
+	s.mu.Lock()
+	for _, id := range slices.Sorted(maps.Keys(values)) {
+		if old, had := s.published[id]; !had || old != values[id] {
+			s.published[id] = values[id]
+			if !s.hidden[id] {
+				changed = append(changed, id)
+			}
+		}
+	}
+	s.mu.Unlock()
+	if len(changed) > 0 {
+		s.changes.NotifyFrom(contract.OriginHostSet, changed...)
+	}
+}
+
+// holds reports whether the value served for an attribute is held here.
+func (s *thermostatServer) holds(id uint32) bool {
+	return s.published != nil && slices.Contains(pairedAttributes, id)
 }
 
 func (s *thermostatServer) without(ids []uint32) []uint32 {
@@ -384,6 +478,14 @@ func (s *thermostatServer) MatterAttributes() []uint32 {
 func (s *thermostatServer) MatterRead(id uint32) (any, bool) {
 	if s.hidden[id] {
 		return nil, false
+	}
+	if s.holds(id) {
+		s.mu.RLock()
+		value, ok := s.published[id]
+		s.mu.RUnlock()
+		if ok {
+			return value, true
+		}
 	}
 	return s.ThermostatServer.MatterRead(id)
 }
@@ -404,6 +506,13 @@ func (s *thermostatServer) MatterWriteChanged(ctx context.Context, id uint32, va
 	}
 	changed := false
 	err := s.repeated.write(ctx, id, value, func(ctx context.Context) (err error) {
+		if s.holds(id) && s.veto != nil && slices.Contains(pairedWrites, id) {
+			// The value changes with the one read back.
+			if n, ok := number(value); !ok || n < math.MinInt16 || n > math.MaxInt16 {
+				return spec.Errorf(im.StatusConstraintError, "thermostat: attribute 0x%04X takes a temperature", id)
+			}
+			return s.veto(ctx, id, value)
+		}
 		changed, err = s.ThermostatServer.MatterWriteChanged(ctx, id, value)
 		return err
 	})
@@ -414,11 +523,16 @@ func (s *thermostatServer) repeats() *repeats { return &s.repeated }
 
 // OnAttributeChange implements contract.AttributeChangeNotifier.
 func (s *thermostatServer) OnAttributeChange(report func(contract.Change)) func() {
-	return s.ThermostatServer.OnAttributeChange(func(change contract.Change) {
+	own := s.changes.OnAttributeChange(report)
+	server := s.ThermostatServer.OnAttributeChange(func(change contract.Change) {
 		if change.Attributes = s.without(change.Attributes); len(change.Attributes) > 0 {
 			report(change)
 		}
 	})
+	return func() {
+		own()
+		server()
+	}
 }
 
 // repeatingServer is the SDK's generic server of a cluster with an attribute a

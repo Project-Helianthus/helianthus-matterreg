@@ -20,6 +20,7 @@ import (
 	"thingfabric.dev/go-fabric/im"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/command"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/zone"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
@@ -891,5 +892,277 @@ func TestAChangeToTheShownValueSendsNothing(t *testing.T) {
 				t.Fatalf("%v, %d calls, want %v, %d calls", err, len(o.calls), tc.err, tc.calls)
 			}
 		})
+	}
+}
+
+// zoneRow is the command row of the zone profile for an element.
+func zoneRow(t *testing.T, element uint32) composition.CommandRow {
+	t.Helper()
+	for _, row := range zone.Commands() {
+		if row.ElementID == element {
+			return row
+		}
+	}
+	t.Fatalf("the zone has no command row 0x%04X", element)
+	return composition.CommandRow{}
+}
+
+// zoneCut is cut with a capability and a route for every operation of the zone.
+func zoneCut() driver.SemanticCut {
+	c := cut()
+	capability, route := c.Snapshots[0].Capabilities[0], c.SettingRoutes[0]
+	c.Snapshots[0].Capabilities, c.SettingRoutes = nil, nil
+	seen := map[string]bool{}
+	add := func(operation, name string) {
+		if seen[operation] {
+			return
+		}
+		seen[operation] = true
+		capability.InstanceID, capability.Definition.ID = semreg.CapabilityInstanceID(name), semreg.DefinitionID(name)
+		route.Route.CapabilityInstance, route.Operation.ID = capability.InstanceID, semreg.DefinitionID(operation)
+		c.Snapshots[0].Capabilities = append(c.Snapshots[0].Capabilities, capability)
+		c.SettingRoutes = append(c.SettingRoutes, route)
+	}
+	for _, row := range zone.Commands() {
+		for side := &row; side != nil; side = side.Other {
+			add(side.Operation, side.Capability)
+			if side.Fallback != nil {
+				add(side.Fallback.Operation, side.Fallback.Capability)
+			}
+		}
+	}
+	return c
+}
+
+const (
+	coolingElement     = "thermal.setpoint.occupied_cooling"
+	zoneModeElement    = "thermal.mode.zone"
+	coolingModeElement = "thermal.mode.zone_cooling"
+)
+
+// zoneShown is a combined zone: heating 21 between 7 and 30, cooling 25 between
+// 17 and 32, with a dead band of 2 K.
+type zoneShown struct {
+	features, mode, band, heating, cooling int
+	heatingMode, coolingMode               string
+}
+
+func combinedZone() zoneShown {
+	return zoneShown{features: 35, mode: 1, band: 20, heating: 2100, cooling: 2500, heatingMode: "auto", coolingMode: "auto"}
+}
+
+func (z zoneShown) seen() seen {
+	out := seen{values: map[attributeKey]any{}, facts: map[string]semreg.Value{
+		setpointElement: quantity("29415", -2, "unit.kelvin"), coolingElement: quantity("29815", -2, "unit.kelvin"),
+	}}
+	for attribute, value := range map[uint32]int{
+		0xFFFC: z.features, thermostat.AttrSystemMode: z.mode, thermostat.AttrMinSetpointDeadBand: z.band,
+		thermostat.AttrOccupiedHeatingSetpoint: z.heating, thermostat.AttrOccupiedCoolingSetpoint: z.cooling,
+		thermostat.AttrMinHeatSetpointLimit: 700, thermostat.AttrMaxHeatSetpointLimit: 3000,
+		thermostat.AttrMinCoolSetpointLimit: 1700, thermostat.AttrMaxCoolSetpointLimit: 3200,
+		thermostat.AttrAbsMinHeatSetpointLimit: 500, thermostat.AttrAbsMaxHeatSetpointLimit: 3500,
+		thermostat.AttrAbsMinCoolSetpointLimit: 1500, thermostat.AttrAbsMaxCoolSetpointLimit: 3600,
+	} {
+		out.values[attributeKey{"", thermostat.ClusterID, attribute}] = int64(value)
+	}
+	for element, token := range map[string]string{zoneModeElement: z.heatingMode, coolingModeElement: z.coolingMode} {
+		if token != "" {
+			value := symbolValue(element, token)
+			value.Symbol.Token = token
+			out.facts[element] = value
+		}
+	}
+	return out
+}
+
+// sentText is the operations of the calls with their arguments.
+func sentText(calls []call) string {
+	var out []string
+	for _, c := range calls {
+		out = append(out, strings.TrimPrefix(string(c.request.Operation.ID), "thermal.operation.")+" "+argumentText(c.request.Arguments))
+	}
+	return strings.Join(out, " | ")
+}
+
+// refusing answers one operation with a status that is not a confirmation.
+type refusing struct {
+	ops
+	operation semreg.DefinitionID
+}
+
+func (r *refusing) InvokeCallBound(ctx context.Context, request driver.OperationRequest) (driver.OperationResult, error) {
+	result, err := r.ops.InvokeCallBound(ctx, request)
+	if request.Operation.ID == r.operation {
+		return driver.OperationResult{}, err
+	}
+	return result, err
+}
+
+type zoneCase struct {
+	name    string
+	element uint32
+	value   any
+	edit    func(*zoneShown)
+	// sent is the operations; a status or err is that of the whole write.
+	sent   string
+	status im.StatusCode
+	err    error
+}
+
+func runZone(t *testing.T, cases []zoneCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			shown := combinedZone()
+			if tc.edit != nil {
+				tc.edit(&shown)
+			}
+			o := &ops{result: confirmed()}
+			dispatcher := command.NewObserving(node, &input{cut: zoneCut()}, o, shown.seen().on)
+			var err error
+			if tc.element == 0 {
+				err = dispatcher.Invoke(context.Background(), zoneRow(t, tc.element), tc.value)
+			} else {
+				err = dispatcher.Write(context.Background(), zoneRow(t, tc.element), tc.value)
+			}
+			if got := sentText(o.calls); got != tc.sent {
+				t.Errorf("sent %q, want %q", got, tc.sent)
+			}
+			if (tc.err == nil && tc.status == 0) != (err == nil) || (tc.err != nil && !errors.Is(err, tc.err)) || (tc.status != 0 && spec.StatusOf(err) != tc.status) {
+				t.Errorf("error %v, want %v or status %v", err, tc.err, tc.status)
+			}
+		})
+	}
+}
+
+func heat(kelvin string) string {
+	return "set_occupied_heating " + setpointElement + "=" + kelvin + " unit.kelvin"
+}
+
+func cool(kelvin string) string {
+	return "set_occupied_cooling " + coolingElement + "=" + kelvin + " unit.kelvin"
+}
+
+// Mutations caught: a companion without AutoMode, a companion at a gap that
+// already holds the dead band, the wrong direction, a companion outside the
+// limits of its side, the dead band taken in setpoint steps.
+func TestASetpointOfACombinedZoneMovesTheOtherSide(t *testing.T) {
+	const heating, cooling = uint32(0x0012), uint32(0x0011)
+	runZone(t, []zoneCase{
+		{name: "heating inside the band", element: heating, value: int16(2300), sent: heat("29615e-2")},
+		{name: "heating moves cooling", element: heating, value: int16(2400), sent: heat("29715e-2") + " | " + cool("29915e-2")},
+		{name: "cooling inside the band", element: cooling, value: int16(2300), sent: cool("29615e-2")},
+		{name: "cooling moves heating", element: cooling, value: int16(2200), sent: cool("29515e-2") + " | " + heat("29315e-2")},
+		{name: "another dead band", element: heating, value: int16(2300), edit: func(z *zoneShown) { z.band = 30 }, sent: heat("29615e-2") + " | " + cool("29915e-2")},
+		{name: "no dead band", element: heating, value: int16(2500), edit: func(z *zoneShown) { z.band = 0 }, sent: heat("29815e-2")},
+		{name: "without AutoMode", element: heating, value: int16(2400), edit: func(z *zoneShown) { z.features = 1 }, sent: heat("29715e-2")},
+		{name: "cooling only", element: cooling, value: int16(1800), edit: func(z *zoneShown) { z.features = 2 }, sent: cool("29115e-2")},
+		{name: "companion at its limit", element: heating, value: int16(3000), sent: heat("30315e-2") + " | " + cool("30515e-2")},
+		{name: "companion past its limit", element: heating, value: int16(3000), edit: func(z *zoneShown) { z.band = 30 }, status: im.StatusConstraintError},
+		{name: "companion below its limits", element: cooling, value: int16(1700), edit: func(z *zoneShown) { z.band = 120 }, status: im.StatusConstraintError},
+		{name: "outside its own limits", element: cooling, value: int16(1699), status: im.StatusConstraintError},
+		{name: "the other side's limits do not bound it", element: cooling, value: int16(3200), sent: cool("30515e-2")},
+	})
+}
+
+// Mutations caught: a side moved without its feature, one side of Both left out,
+// a step past the limit the other side leaves, a companion from the old value.
+func TestAStepOfACombinedZone(t *testing.T) {
+	move := func(mode thermostat.SetpointRaiseLowerModeEnum, amount int8) thermostat.SetpointRaiseLowerRequest {
+		return thermostat.SetpointRaiseLowerRequest{Mode: mode, Amount: amount}
+	}
+	const heating, cooling, both = thermostat.SetpointRaiseLowerModeHeat, thermostat.SetpointRaiseLowerModeCool, thermostat.SetpointRaiseLowerModeBoth
+	coolingOnly := func(z *zoneShown) { z.features = 2 }
+	heatingOnly := func(z *zoneShown) { z.features = 1 }
+	runZone(t, []zoneCase{
+		{name: "heat", value: move(heating, 5), sent: heat("29465e-2")},
+		{name: "cool", value: move(cooling, 5), sent: cool("29865e-2")},
+		{name: "both", value: move(both, 5), sent: heat("29465e-2") + " | " + cool("29865e-2")},
+		{name: "heat moves cooling", value: move(heating, 30), sent: heat("29715e-2") + " | " + cool("29915e-2")},
+		{name: "cool moves heating", value: move(cooling, -30), sent: cool("29515e-2") + " | " + heat("29315e-2")},
+		{name: "heat stops below the cooling maximum", value: move(heating, 127), edit: func(z *zoneShown) { z.band = 30 }, sent: heat("30215e-2") + " | " + cool("30515e-2")},
+		{name: "cool stops above the heating minimum", value: move(cooling, -127), edit: func(z *zoneShown) { z.band = 120 }, sent: cool("29215e-2") + " | " + heat("28015e-2")},
+		{name: "both of a cooling zone", value: move(both, 5), edit: coolingOnly, sent: cool("29865e-2")},
+		{name: "both of a heating zone", value: move(both, 5), edit: heatingOnly, sent: heat("29465e-2")},
+		{name: "heat of a cooling zone", value: move(heating, 5), edit: coolingOnly, err: command.ErrRefused},
+		{name: "cool of a heating zone", value: move(cooling, 5), edit: heatingOnly, err: command.ErrRefused},
+		{name: "an unknown mode", value: move(7, 5), err: command.ErrRefused},
+	})
+}
+
+// Mutations caught: a side requested that is already as written, a side left out,
+// a side judged by the other side's mode, a code taken without its feature.
+func TestASystemModeRequestsTheSidesItChanges(t *testing.T) {
+	heatingOn, heatingOff := "set_zone_mode "+zoneModeElement+"=auto", "set_zone_mode "+zoneModeElement+"=off"
+	coolingOn, coolingOff := "set_zone_cooling_mode "+coolingModeElement+"=auto", "set_zone_cooling_mode "+coolingModeElement+"=off"
+	modes := func(mode int, heating, cooling string) func(*zoneShown) {
+		return func(z *zoneShown) { z.mode, z.heatingMode, z.coolingMode = mode, heating, cooling }
+	}
+	with := func(features int, edit func(*zoneShown)) func(*zoneShown) {
+		return func(z *zoneShown) { edit(z); z.features = features }
+	}
+	const element = uint32(0x001C)
+	runZone(t, []zoneCase{
+		{name: "auto to heat", element: element, value: uint8(4), sent: coolingOff},
+		{name: "auto to cool", element: element, value: uint8(3), sent: heatingOff},
+		{name: "auto to off", element: element, value: uint8(0), sent: heatingOff + " | " + coolingOff},
+		{name: "off to auto", element: element, value: uint8(1), edit: modes(0, "off", "off"), sent: heatingOn + " | " + coolingOn},
+		{name: "heat to cool", element: element, value: uint8(3), edit: modes(4, "comfort", "off"), sent: heatingOff + " | " + coolingOn},
+		{name: "cool to heat", element: element, value: uint8(4), edit: modes(3, "off", "eco"), sent: heatingOn + " | " + coolingOff},
+		{name: "the reported value", element: element, value: uint8(1)},
+		{name: "a heating mode that is not shown", element: element, value: uint8(4), edit: modes(1, "", "auto"), sent: heatingOn + " | " + coolingOff},
+		{name: "a cooling mode that is not shown", element: element, value: uint8(3), edit: modes(1, "auto", ""), sent: heatingOff + " | " + coolingOn},
+		{name: "heating zone off", element: element, value: uint8(0), edit: with(1, modes(4, "auto", "")), sent: heatingOff},
+		{name: "cooling zone on", element: element, value: uint8(3), edit: with(2, modes(0, "", "off")), sent: coolingOn},
+		{name: "cool of a heating zone", element: element, value: uint8(3), edit: with(1, modes(4, "auto", "")), err: command.ErrRefused},
+		{name: "heat of a cooling zone", element: element, value: uint8(4), edit: with(2, modes(3, "", "auto")), err: command.ErrRefused},
+		{name: "auto without AutoMode", element: element, value: uint8(1), edit: with(1, modes(4, "auto", "")), err: command.ErrRefused},
+		{name: "a mode without an operation", element: element, value: uint8(5), err: command.ErrRefused},
+	})
+}
+
+// Mutations caught: a limit of the other side read, a limit past its neighbour.
+func TestACoolingUserLimitStaysBetweenItsNeighbours(t *testing.T) {
+	minimum := "set_minimum_cooling_setpoint thermal.limit.minimum_cooling_setpoint="
+	maximum := "set_maximum_cooling_setpoint thermal.limit.maximum_cooling_setpoint="
+	runZone(t, []zoneCase{
+		{name: "minimum at the absolute", element: 0x0017, value: int16(1500), sent: minimum + "28815e-2 unit.kelvin"},
+		{name: "minimum below the absolute", element: 0x0017, value: int16(1499), status: im.StatusConstraintError},
+		{name: "minimum at the maximum", element: 0x0017, value: int16(3200), sent: minimum + "30515e-2 unit.kelvin"},
+		{name: "minimum above the maximum", element: 0x0017, value: int16(3201), status: im.StatusConstraintError},
+		{name: "maximum at the absolute", element: 0x0018, value: int16(3600), sent: maximum + "30915e-2 unit.kelvin"},
+		{name: "maximum above the absolute", element: 0x0018, value: int16(3601), status: im.StatusConstraintError},
+		{name: "maximum at the minimum", element: 0x0018, value: int16(1700), sent: maximum + "29015e-2 unit.kelvin"},
+		{name: "maximum below the minimum", element: 0x0018, value: int16(1699), status: im.StatusConstraintError},
+	})
+}
+
+// Every request has its own cut, and a refused one keeps no other back.
+func TestARefusedRequestOfTwo(t *testing.T) {
+	for _, operation := range []semreg.DefinitionID{"thermal.operation.set_occupied_heating", "thermal.operation.set_occupied_cooling"} {
+		t.Run(string(operation), func(t *testing.T) {
+			captures := 0
+			o := &refusing{ops: ops{result: confirmed()}, operation: operation}
+			source := &input{cut: zoneCut(), after: func() { captures++ }}
+			err := command.NewObserving(node, source, o, combinedZone().seen().on).Write(context.Background(), zoneRow(t, 0x0012), int16(2400))
+			if !errors.Is(err, command.ErrNotConfirmed) || len(o.calls) != 2 || captures != 2 {
+				t.Fatalf("%v, %d calls, %d captures", err, len(o.calls), captures)
+			}
+		})
+	}
+}
+
+// The heating setpoint of a companion goes to the general setpoint operation where
+// the zone does not publish the occupied heating setpoint.
+func TestAHeatingCompanionUsesTheFallback(t *testing.T) {
+	shown := combinedZone().seen()
+	delete(shown.facts, setpointElement)
+	o := &ops{result: confirmed()}
+	if err := command.NewObserving(node, &input{cut: zoneCut()}, o, shown.on).Write(context.Background(), zoneRow(t, 0x0011), int16(2200)); err != nil {
+		t.Fatal(err)
+	}
+	want := cool("29515e-2") + " | set_temperature thermal.setpoint.temperature_setpoint=29315e-2 unit.kelvin"
+	if got := sentText(o.calls); got != want {
+		t.Fatalf("sent %q, want %q", got, want)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,11 +118,50 @@ func TestCatalogCommandsSitAtMountedClusters(t *testing.T) {
 		}
 	}
 	for kind, want := range map[string]int{
-		"resource.zone": 5, "resource.domestic_hot_water": 6, "resource.pump": 4, "resource.heat_generator": 2,
+		"resource.zone": 8, "resource.domestic_hot_water": 6, "resource.pump": 4, "resource.heat_generator": 2,
 		"resource.evse": 5, "resource.battery_pack": 2,
 	} {
 		if commands[kind] != want {
 			t.Errorf("%s has %d commands, want %d", kind, commands[kind], want)
 		}
+	}
+}
+
+// Mutations caught: the operation of the other side, the groups of a feature
+// rule or the values by features shared between callers.
+func TestCatalogCallersDoNotShareTheSides(t *testing.T) {
+	source, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(profile composition.Profile) {
+		for i := range profile.Commands {
+			if other := profile.Commands[i].Other; other != nil {
+				other.Operation = "changed"
+				for value := range other.Symbols {
+					other.Symbols[value][0] = "changed"
+				}
+			}
+		}
+		for i := range profile.Attributes {
+			for key := range profile.Attributes[i].ByFeatures {
+				profile.Attributes[i].ByFeatures[key] = "changed"
+			}
+			for _, rule := range profile.Attributes[i].Features {
+				for _, group := range rule.And {
+					group[0] = "changed"
+				}
+			}
+		}
+	}
+	want, ok := source.Lookup("resource.zone")
+	if !ok {
+		t.Fatal("no zone profile")
+	}
+	first, _ := source.Lookup("resource.zone")
+	change(first)
+	again, _ := source.Lookup("resource.zone")
+	if reflect.DeepEqual(first, want) || !reflect.DeepEqual(again, want) {
+		t.Fatal("a caller changed the catalog")
 	}
 }

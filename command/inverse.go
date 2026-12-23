@@ -27,10 +27,11 @@ import (
 const (
 	InverseCentiCelsiusToKelvin = "centicelsius_to_kelvin"
 	InverseMilliampereToAmpere  = "milliampere_to_ampere"
-	// InverseSetpoint is a heating setpoint inside the reported limits.
+	// InverseSetpoint is a heating setpoint inside the reported limits. With
+	// AutoMode it also moves the cooling setpoint it would come too close to.
 	InverseSetpoint = "setpoint_within_limits"
-	// InverseSetpointStep is the observed heating setpoint moved by the Amount of
-	// SetpointRaiseLower, up to the reported limits.
+	// InverseSetpointStep is the observed setpoint of each side the Mode of
+	// SetpointRaiseLower names, moved by its Amount up to the reported limits.
 	InverseSetpointStep = "setpoint_step_within_limits"
 	// InverseMinimumLimit and InverseMaximumLimit are the user limits of the
 	// heating setpoint, held to the absolute limits and to each other.
@@ -53,6 +54,15 @@ const (
 	InverseEnableCharging = "enable_charging"
 	// InverseChargeCurrent is a charging current that is not negative.
 	InverseChargeCurrent = "charge_current"
+	// InverseCoolingSetpoint is InverseSetpoint for the cooling setpoint.
+	InverseCoolingSetpoint = "cooling_setpoint_within_limits"
+	// InverseMinimumCoolingLimit and InverseMaximumCoolingLimit are the user
+	// limits of the cooling setpoint.
+	InverseMinimumCoolingLimit = "minimum_cooling_setpoint_limit"
+	InverseMaximumCoolingLimit = "maximum_cooling_setpoint_limit"
+	// InverseSystemMode is the symbol each side of a zone takes for a
+	// SystemMode, for the sides it turns on or off.
+	InverseSystemMode = "system_mode"
 )
 
 // Attributes the checks of a command read.
@@ -63,6 +73,16 @@ const (
 	attrAbsMaxHeat         uint32 = thermostat.AttrAbsMaxHeatSetpointLimit
 	attrMinHeat            uint32 = thermostat.AttrMinHeatSetpointLimit
 	attrMaxHeat            uint32 = thermostat.AttrMaxHeatSetpointLimit
+	attrCoolingSetpoint    uint32 = thermostat.AttrOccupiedCoolingSetpoint
+	attrAbsMinCool         uint32 = thermostat.AttrAbsMinCoolSetpointLimit
+	attrAbsMaxCool         uint32 = thermostat.AttrAbsMaxCoolSetpointLimit
+	attrMinCool            uint32 = thermostat.AttrMinCoolSetpointLimit
+	attrMaxCool            uint32 = thermostat.AttrMaxCoolSetpointLimit
+	attrDeadBand           uint32 = thermostat.AttrMinSetpointDeadBand
+	attrSystemMode         uint32 = thermostat.AttrSystemMode
+	featureHeating         uint32 = 1 << 0
+	featureCooling         uint32 = 1 << 1
+	featureAutoMode        uint32 = 1 << 5
 	attrESAState           uint32 = deviceenergymanagement.AttrEsaState
 	attrPowerAdjustment    uint32 = deviceenergymanagement.AttrPowerAdjustmentCapability
 	attrOptOutState        uint32 = deviceenergymanagement.AttrOptOutState
@@ -124,11 +144,20 @@ func (a ask) shown(attribute uint32) bool {
 	return err == nil && wanted == present
 }
 
+// step is one operation of a write or command: the row that names it and its
+// arguments.
+type step struct {
+	row       composition.CommandRow
+	arguments []semreg.TypedField
+}
+
 // rule turns a Matter value into arguments. A rule that reads what the endpoint
-// shows is observed.
+// shows is observed. A rule that can reach several operations gives its steps in
+// place of the arguments of its row.
 type rule struct {
 	observed  bool
 	arguments func(ask) ([]semreg.TypedField, error)
+	steps     func(ask) ([]step, error)
 }
 
 type inverse struct {
@@ -147,8 +176,8 @@ var (
 var rules = map[string]rule{
 	InverseCentiCelsiusToKelvin: {arguments: centiCelsius.alone("thermal.setpoint.temperature_setpoint")},
 	InverseMilliampereToAmpere:  {arguments: milliampere.alone("evse.limit.allocated_current")},
-	InverseSetpoint:             {observed: true, arguments: setpoint},
-	InverseSetpointStep:         {observed: true, arguments: setpointStep},
+	InverseSetpoint:             {observed: true, steps: setpoint(heatingSide, coolingSide)},
+	InverseSetpointStep:         {observed: true, steps: setpointStep},
 	InverseMinimumLimit:         {observed: true, arguments: userLimit(attrAbsMinHeat, attrMaxHeat, attrAbsMaxHeat)},
 	InverseMaximumLimit:         {observed: true, arguments: userLimit(attrAbsMaxHeat, attrMinHeat, attrAbsMinHeat)},
 	InverseSymbol:               {observed: true, arguments: symbolOfCode},
@@ -159,6 +188,10 @@ var rules = map[string]rule{
 	InversePowerEnd:             {observed: true, arguments: endPower},
 	InverseEnableCharging:       {arguments: enableCharging},
 	InverseChargeCurrent:        {arguments: chargeCurrent},
+	InverseCoolingSetpoint:      {observed: true, steps: setpoint(coolingSide, heatingSide)},
+	InverseMinimumCoolingLimit:  {observed: true, arguments: userLimit(attrAbsMinCool, attrMaxCool, attrAbsMaxCool)},
+	InverseMaximumCoolingLimit:  {observed: true, arguments: userLimit(attrAbsMaxCool, attrMinCool, attrAbsMinCool)},
+	InverseSystemMode:           {observed: true, steps: systemMode},
 }
 
 // field is the argument of a Matter value: a decimal number without trailing
@@ -226,18 +259,31 @@ func (a ask) reported(attributes ...uint32) (int64, error) {
 	return 0, ErrUnobserved
 }
 
-// limits returns the reported limits of the heating setpoint. A user limit
+// side is one side of a thermostat: its feature, its setpoint and the limits of
+// it. away is the direction in which the setpoint of the other side lies.
+type side struct {
+	feature, setpoint                        uint32
+	minimum, absMinimum, maximum, absMaximum uint32
+	away                                     int64
+}
+
+var (
+	heatingSide = side{featureHeating, attrHeatingSetpoint, attrMinHeat, attrAbsMinHeat, attrMaxHeat, attrAbsMaxHeat, 1}
+	coolingSide = side{featureCooling, attrCoolingSetpoint, attrMinCool, attrAbsMinCool, attrMaxCool, attrAbsMaxCool, -1}
+)
+
+// limits returns the reported limits of the setpoint of a side. A user limit
 // counts before the absolute one.
-func (a ask) limits() (low, high int64, err error) {
-	if low, err = a.reported(attrMinHeat, attrAbsMinHeat); err != nil {
+func (a ask) limits(s side) (low, high int64, err error) {
+	if low, err = a.reported(s.minimum, s.absMinimum); err != nil {
 		return 0, 0, err
 	}
-	high, err = a.reported(attrMaxHeat, attrAbsMaxHeat)
+	high, err = a.reported(s.maximum, s.absMaximum)
 	return low, high, err
 }
 
-func (a ask) withinLimits(value int64) error {
-	low, high, err := a.limits()
+func (a ask) withinLimits(s side, value int64) error {
+	low, high, err := a.limits(s)
 	if err != nil {
 		return err
 	}
@@ -247,36 +293,202 @@ func (a ask) withinLimits(value int64) error {
 	return nil
 }
 
-func setpoint(a ask) ([]semreg.TypedField, error) {
-	matter, err := integerOf(a.value)
+// features is the FeatureMap the endpoint reports.
+func (a ask) features() (uint32, error) {
+	features, err := a.reported(attrFeatureMap)
+	return uint32(features), err
+}
+
+// deadBand returns the dead band in steps of the setpoints and whether the row
+// keeps one: a two-sided row of an endpoint with AutoMode.
+func (a ask) deadBand() (int64, bool, error) {
+	if a.row.Other == nil {
+		return 0, false, nil
+	}
+	features, err := a.features()
+	if err != nil || features&featureAutoMode == 0 {
+		return 0, false, err
+	}
+	band, err := a.reported(attrDeadBand)
+	return band * 10, true, err
+}
+
+// of returns the ask for the operation of a row. Where the resource does not
+// publish the fact the row sets, the row's fallback operation takes its place.
+func (a ask) of(row composition.CommandRow) ask {
+	a.row, a.argument = row, row.Argument
+	if fallback := row.Fallback; fallback != nil && !a.seen.Published(row.Argument) {
+		a.row.Operation, a.row.Capability, a.argument = fallback.Operation, fallback.Capability, fallback.Argument
+	}
+	return a
+}
+
+// setpointOf is the step that sets the setpoint of the ask to value.
+func (a ask) setpointOf(value int64) step {
+	return step{row: a.row, arguments: []semreg.TypedField{centiCelsius.field(a.argument, value)}}
+}
+
+// companion appends the request for the setpoint of the other side, set by the
+// row paired, where value, set on the side own, comes closer to it than the dead
+// band.
+func (a ask) companion(steps []step, own, other side, paired composition.CommandRow, value, band int64) ([]step, error) {
+	present, err := a.reported(other.setpoint)
+	if err != nil {
+		return nil, err
+	}
+	wanted := value + own.away*band
+	if (wanted-present)*own.away <= 0 {
+		return steps, nil
+	}
+	if err := a.withinLimits(other, wanted); err != nil {
+		return nil, err
+	}
+	return append(steps, a.of(paired).setpointOf(wanted)), nil
+}
+
+// setpoint is the write of the setpoint of the side own.
+func setpoint(own, other side) func(ask) ([]step, error) {
+	return func(a ask) ([]step, error) {
+		written := a.of(a.row)
+		matter, err := integerOf(a.value)
+		if err != nil {
+			return nil, fmt.Errorf("command: %w", err)
+		}
+		if err := a.withinLimits(own, matter); err != nil {
+			return nil, err
+		}
+		steps := []step{written.setpointOf(matter)}
+		band, keeps, err := a.deadBand()
+		if err != nil || !keeps {
+			return steps, err
+		}
+		return a.companion(steps, own, other, *a.row.Other, matter, band)
+	}
+}
+
+// named returns the sides a Mode of SetpointRaiseLower moves and the row of
+// each. A row of one side has the heating side alone.
+func (a ask) named(mode thermostat.SetpointRaiseLowerModeEnum) (sides []side, rows []composition.CommandRow, err error) {
+	features := featureHeating
+	if a.row.Other != nil {
+		if features, err = a.features(); err != nil {
+			return nil, nil, err
+		}
+	}
+	both := mode == thermostat.SetpointRaiseLowerModeBoth
+	if (both || mode == thermostat.SetpointRaiseLowerModeHeat) && features&featureHeating != 0 {
+		sides, rows = append(sides, heatingSide), append(rows, a.row)
+	}
+	if (both || mode == thermostat.SetpointRaiseLowerModeCool) && features&featureCooling != 0 && a.row.Other != nil {
+		sides, rows = append(sides, coolingSide), append(rows, *a.row.Other)
+	}
+	if len(sides) == 0 {
+		return nil, nil, fmt.Errorf("%w: the mode names no setpoint that is served", ErrRefused)
+	}
+	return sides, rows, nil
+}
+
+// moved returns the setpoint of a side moved by amount, in setpoint steps, up to
+// the reported limits and, with a dead band, up to where the other side can
+// still keep it.
+func (a ask) moved(s side, amount, band int64, keeps bool) (int64, error) {
+	if _, ok := a.seen.Fact(a.argument); !ok {
+		return 0, ErrUnobserved
+	}
+	observed, err := a.reported(s.setpoint)
+	if err != nil {
+		return 0, err
+	}
+	low, high, err := a.limits(s)
+	if err != nil {
+		return 0, err
+	}
+	if keeps && s.feature == featureHeating {
+		_, cooling, err := a.limits(coolingSide)
+		if err != nil {
+			return 0, err
+		}
+		high = min(high, cooling-band)
+	} else if keeps {
+		heating, _, err := a.limits(heatingSide)
+		if err != nil {
+			return 0, err
+		}
+		low = max(low, heating+band)
+	}
+	value := min(max(observed+amount, low), high)
+	return value, a.withinLimits(s, value)
+}
+
+func setpointStep(a ask) ([]step, error) {
+	request, ok := spec.RequestOf[thermostat.SetpointRaiseLowerRequest](a.value)
+	if !ok {
+		return nil, fmt.Errorf("%w: %T", ErrRefused, a.value)
+	}
+	sides, rows, err := a.named(request.Mode)
+	if err != nil {
+		return nil, err
+	}
+	band, keeps, err := a.deadBand()
+	if err != nil {
+		return nil, err
+	}
+	var steps []step
+	var value int64
+	for i, s := range sides {
+		own := a.of(rows[i])
+		// Amount is in steps of 0.1 kelvin, the setpoint in steps of 0.01.
+		if value, err = own.moved(s, int64(request.Amount)*10, band, keeps); err != nil {
+			return nil, err
+		}
+		steps = append(steps, own.setpointOf(value))
+	}
+	if !keeps || len(sides) != 1 {
+		return steps, nil
+	}
+	// The other side is then moved as a write of this one moves it.
+	if sides[0].feature == featureHeating {
+		return a.companion(steps, heatingSide, coolingSide, *a.row.Other, value, band)
+	}
+	return a.companion(steps, coolingSide, heatingSide, a.row, value, band)
+}
+
+// systemMode is the write of the SystemMode of a zone: off to each side it turns
+// off and auto to each side it turns on. The reported value requests nothing.
+func systemMode(a ask) ([]step, error) {
+	if a.shown(attrSystemMode) {
+		return nil, nil
+	}
+	code, err := integerOf(a.value)
 	if err != nil {
 		return nil, fmt.Errorf("command: %w", err)
 	}
-	if err := a.withinLimits(matter); err != nil {
-		return nil, err
+	if code < 0 || a.row.Other == nil || len(a.row.Symbols[uint64(code)]) == 0 {
+		return nil, fmt.Errorf("%w: %d", ErrRefused, code)
 	}
-	return []semreg.TypedField{centiCelsius.field(a.argument, matter)}, nil
-}
-
-func setpointStep(a ask) ([]semreg.TypedField, error) {
-	request, ok := spec.RequestOf[thermostat.SetpointRaiseLowerRequest](a.value)
-	if !ok || (request.Mode != thermostat.SetpointRaiseLowerModeHeat && request.Mode != thermostat.SetpointRaiseLowerModeBoth) {
-		return nil, fmt.Errorf("%w: only the heating setpoint is served", ErrRefused)
-	}
-	if _, ok := a.seen.Fact(a.argument); !ok {
-		return nil, ErrUnobserved
-	}
-	observed, err := a.reported(attrHeatingSetpoint)
+	features, err := a.features()
 	if err != nil {
 		return nil, err
 	}
-	low, high, err := a.limits()
-	if err != nil {
-		return nil, err
+	if need := a.row.Needs[uint64(code)]; features&need != need {
+		return nil, fmt.Errorf("%w: %d needs a feature the endpoint does not have", ErrRefused, code)
 	}
-	// Amount is in steps of 0.1 kelvin, the setpoint in steps of 0.01.
-	moved := min(max(observed+int64(request.Amount)*10, low), high)
-	return []semreg.TypedField{centiCelsius.field(a.argument, moved)}, nil
+	var steps []step
+	for _, s := range []struct {
+		feature uint32
+		row     composition.CommandRow
+	}{{featureHeating, a.row}, {featureCooling, *a.row.Other}} {
+		if features&s.feature == 0 {
+			continue
+		}
+		wanted := s.row.Symbols[uint64(code)][0]
+		observed, ok := a.seen.Fact(s.row.Argument)
+		if ok && observed.Symbol != nil && observed.Symbol.Known && (lastPart(observed.Symbol.Token) == "off") == (wanted == "off") {
+			continue
+		}
+		steps = append(steps, step{row: s.row, arguments: []semreg.TypedField{symbolField(s.row.Argument, wanted)}})
+	}
+	return steps, nil
 }
 
 // userLimit is the write of a user limit. It lies between the absolute limit of
@@ -371,7 +583,7 @@ func boost(a ask) ([]semreg.TypedField, error) {
 	}
 	if info.TemporarySetpoint != nil {
 		temporary := int64(*info.TemporarySetpoint)
-		if err := a.withinLimits(temporary); err != nil {
+		if err := a.withinLimits(heatingSide, temporary); err != nil {
 			return nil, err
 		}
 		fields = append(fields, centiCelsius.field(fieldBoostSetpoint, temporary))

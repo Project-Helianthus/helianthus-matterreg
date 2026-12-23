@@ -574,6 +574,7 @@ func settle(rows *partRows, r Resource, last, values map[Selector]any, report *R
 			if !ok && row.Row.Declared != nil {
 				value, err = convertRow(row.Row, row.Row.Declared)
 				ok = err == nil
+				row.Absent = ok
 			}
 			if !ok {
 				if row.Row.Mandatory {

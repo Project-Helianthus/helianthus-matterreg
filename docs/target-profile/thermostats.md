@@ -237,46 +237,90 @@ The profile is `targets/clusters/zone/`; the cluster tables it uses are
 
 | Placement | Device type | Mounted clusters |
 | --- | --- | --- |
-| root | Thermostat `0x0301` | Descriptor; Identify `0x0003`; Groups `0x0004`; Thermostat `0x0201` with HEAT |
+| root | Thermostat `0x0301` | Descriptor; Identify `0x0003`; Groups `0x0004`; Thermostat `0x0201` with HEAT, COOL or both and AUTO |
 
 The device type nests no device type. Energy Preference, Thermostat User Interface
 Configuration and the Fan Control, Temperature Measurement, Relative Humidity
 Measurement, Occupancy Sensing and Ambient Context Sensing clients are optional
 and not mounted.
 
-**Values.**
+**Features.** A side needs its setpoint and its mode. A zone with neither pair
+gets no endpoint. `ControlSequenceOfOperation` follows the features.
+
+| Zone publishes | Features | `ControlSequenceOfOperation` |
+| --- | --- | --- |
+| a heating setpoint and `thermal.mode.zone` | HEAT | HeatingOnly |
+| `thermal.setpoint.occupied_cooling` and `thermal.mode.zone_cooling` | COOL | CoolingOnly |
+| both pairs | HEAT, COOL and AUTO | CoolingAndHeating |
+
+**Values.** A row of a side is served with the feature of that side.
 
 | Attribute | Element | Without a fact |
 | --- | --- | --- |
 | `LocalTemperature` | `thermal.measurement.air_temperature` | null |
-| `OccupiedHeatingSetpoint` | `thermal.setpoint.occupied_heating`, or `thermal.setpoint.temperature_setpoint` where the zone does not publish it | no endpoint |
-| `AbsMinHeatSetpointLimit`, `AbsMaxHeatSetpointLimit` | `thermal.limit.absolute_minimum_heating_setpoint`, `thermal.limit.absolute_maximum_heating_setpoint` | -50 and 150 degree Celsius |
-| `MinHeatSetpointLimit`, `MaxHeatSetpointLimit` | `thermal.limit.minimum_heating_setpoint`, `thermal.limit.maximum_heating_setpoint` | left out |
-| `SystemMode` | `thermal.mode.zone`: `off` is Off, every other mode is Heat | no endpoint |
+| `OccupiedHeatingSetpoint` | `thermal.setpoint.occupied_heating`, or `thermal.setpoint.temperature_setpoint` where the zone does not publish it | no heating side |
+| `OccupiedCoolingSetpoint` | `thermal.setpoint.occupied_cooling` | no cooling side |
+| `AbsMinHeatSetpointLimit`, `AbsMaxHeatSetpointLimit` | `thermal.limit.absolute_minimum_heating_setpoint`, `thermal.limit.absolute_maximum_heating_setpoint` | -50 and 150 degree Celsius; with AUTO the maximum less the dead band |
+| `AbsMinCoolSetpointLimit`, `AbsMaxCoolSetpointLimit` | `thermal.limit.absolute_minimum_cooling_setpoint`, `thermal.limit.absolute_maximum_cooling_setpoint` | -50 and 150 degree Celsius; with AUTO the minimum plus the dead band |
+| `MinHeatSetpointLimit`, `MaxHeatSetpointLimit`, `MinCoolSetpointLimit`, `MaxCoolSetpointLimit` | `thermal.limit.minimum_heating_setpoint` and its three counterparts | left out |
+| `MinSetpointDeadBand`, with AUTO only | `thermal.limit.minimum_setpoint_deadband`, in steps of 0.1 K | 0 |
+| `SystemMode` | `thermal.mode.zone` and `thermal.mode.zone_cooling`: `off` is off, every other mode is Heat or Cool; with both on it is Auto, with both off it is Off | no endpoint |
 
 A temperature in kelvin becomes hundredths of a degree Celsius, rounded to the
 nearest step and a tie to the even one. A limit that would exclude the published
-setpoint counts as not published. So does a user limit outside the absolute limit
-that the endpoint then has; the absolute limit takes its place.
+setpoint of its side counts as not published. So does a user limit outside the
+absolute limit that the endpoint then has; the absolute limit takes its place. A
+published dead band counts only where the cooling setpoint is at least that far
+above the heating setpoint.
+
+A published pair is served as published, also a heating setpoint above the
+cooling setpoint. The automatic adjustment of the Matter server applies to a
+write of a controller and not to a published value, so with AUTO the node holds
+the setpoints, their limits and the dead band itself.
+
+A mode that is published without a usable value leaves `SystemMode` at the last
+value served; a new zone in that state gets no endpoint. It is never taken from
+the other side, a setpoint or a default.
 
 **Operations.** Each value is checked against what the endpoint shows on the cut
 of the command. A refused value requests no operation and changes no attribute.
 
 | Write or command | Operation |
 | --- | --- |
-| `OccupiedHeatingSetpoint` | `thermal.operation.set_occupied_heating`, or `set_temperature` for the fallback element; outside the reported limits it is refused with `CONSTRAINT_ERROR` |
-| `SetpointRaiseLower` with Heat or Both | the same operation with the observed setpoint plus the amount, up to the reported limit; Cool is refused |
+| `OccupiedHeatingSetpoint` | `thermal.operation.set_occupied_heating`, or `set_temperature` for the fallback element |
+| `OccupiedCoolingSetpoint` | `thermal.operation.set_occupied_cooling` |
+| `SetpointRaiseLower` | the operation of each named side that has its feature, with the observed setpoint plus the amount, up to the reported limits; a mode that names no such side is refused |
 | `MinHeatSetpointLimit`, `MaxHeatSetpointLimit` | `thermal.operation.set_minimum_heating_setpoint`, `thermal.operation.set_maximum_heating_setpoint` |
-| `SystemMode` | `thermal.operation.set_zone_mode` with `off` for Off and `auto` for Heat; the reported value is accepted without an operation |
-| `ControlSequenceOfOperation` | none; a valid value is accepted and ignored |
+| `MinCoolSetpointLimit`, `MaxCoolSetpointLimit` | `thermal.operation.set_minimum_cooling_setpoint`, `thermal.operation.set_maximum_cooling_setpoint` |
+| `SystemMode` | `thermal.operation.set_zone_mode` and `thermal.operation.set_zone_cooling_mode`: `off` to a side it turns off, `auto` to a side it turns on, nothing to a side already as written; the reported value is accepted without an operation |
+| `ControlSequenceOfOperation`, `MinSetpointDeadBand` | none; a valid value is accepted and ignored |
 
-A write or command succeeds when SemReg reports the value read back, and the
-attribute then has that value.
+A setpoint outside the reported limits of its side is refused with
+`CONSTRAINT_ERROR`. `SystemMode` values whose feature is not set are refused.
 
-**Cooling.** The target maps the cooling setpoint and its limits. This profile
-serves heating only: a zone with both setpoints has HEAT alone, and a zone with
-cooling alone gets no endpoint. [Issue #187](https://github.com/Project-Helianthus/helianthus-matterreg/issues/187)
-adds cooling.
+With AUTO a setpoint write that would bring the two setpoints closer than the
+dead band also requests the other one. Where that value is outside the limits of
+the other side, the write is refused with `CONSTRAINT_ERROR` and nothing is
+requested. `SetpointRaiseLower` stops heating at the cooling maximum less the dead
+band and cooling at the heating minimum plus the dead band, then moves the other
+setpoint as a write does.
+
+A write or command succeeds when SemReg reports every requested value read back,
+and the attributes then have those values. Where one of two requests is refused
+the write fails with `FAILURE`, the accepted one stands and both attributes
+follow the values read back.
+
+**Where the target is silent.** The target does not state these; the profile does
+the following.
+
+- The order of two requests: the written setpoint before the other one, heating
+  before cooling for `SystemMode` and for `SetpointRaiseLower` with Both.
+- `SetpointRaiseLower` with Both on a published pair that does not keep the dead
+  band: each setpoint moves by the amount within its limits.
+- A `SystemMode` write while the mode of a side has no usable value: the side is
+  requested, since it is not shown as written.
+- A declared absolute limit that the dead band moves past the published setpoint,
+  within 12.7 K of -50 or 150 degree Celsius: it is served as moved.
 
 **Several zones.** Two or more thermostats under the Aggregator each carry a
 Common Number tag, numbered from 1 in the order of the resource identities.

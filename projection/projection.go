@@ -242,6 +242,7 @@ var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
 		"thermal.limit.maximum_heating_setpoint",
 		"thermal.limit.minimum_cooling_setpoint",
 		"thermal.limit.minimum_heating_setpoint",
+		"thermal.limit.minimum_setpoint_deadband",
 		"thermal.measurement.air_temperature",
 		"thermal.measurement.dhw_temperature",
 		"thermal.measurement.electrical_power",
@@ -252,6 +253,7 @@ var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
 		"thermal.mode.pump_effective_operation",
 		"thermal.mode.pump_operation",
 		"thermal.mode.zone",
+		"thermal.mode.zone_cooling",
 		"thermal.nameplate.pump_maximum_compensated_pressure",
 		"thermal.nameplate.pump_maximum_constant_flow",
 		"thermal.nameplate.pump_maximum_constant_pressure",
@@ -286,15 +288,9 @@ var mapped161 = map[projection.ItemKind][]semreg.DefinitionID{
 		"thermal.operation.set_pump_operation_mode",
 		"thermal.operation.set_pump_running",
 		"thermal.operation.set_temperature",
+		"thermal.operation.set_zone_cooling_mode",
 		"thermal.operation.set_zone_mode",
 	},
-}
-
-// uncarried161 holds the further mapped items, of the cooling of a zone, that no
-// endpoint profile carries yet.
-var uncarried161 = map[projection.ItemKind][]semreg.DefinitionID{
-	projection.ItemFact:      {"thermal.limit.minimum_setpoint_deadband", "thermal.mode.zone_cooling"},
-	projection.ItemOperation: {"thermal.operation.set_zone_cooling_mode"},
 }
 
 // Ledger161 is the ledger of the Matter 1.6.1 target. An item the target maps
@@ -303,16 +299,13 @@ var uncarried161 = map[projection.ItemKind][]semreg.DefinitionID{
 func Ledger161() ([]projection.RequestedItem, []projection.ProjectionDisposition) {
 	requested, dispositions := Ledger()
 	for i, item := range requested {
-		description := "the endpoint profiles carry the item; this document does not"
-		if slices.Contains(uncarried161[item.Kind], item.ItemID) {
-			description = "neither an endpoint profile nor this document carries the item"
-		} else if !slices.Contains(mapped161[item.Kind], item.ItemID) {
+		if !slices.Contains(mapped161[item.Kind], item.ItemID) {
 			continue
 		}
 		reason := semreg.DefinitionID("matter.cited_conversion.v1")
 		dispositions[i].Outcome = projection.ProjectionWithheld
 		dispositions[i].Reason = &reason
-		dispositions[i].Loss[0].Description = description
+		dispositions[i].Loss[0].Description = "the endpoint profiles carry the item; this document does not"
 	}
 	return requested, dispositions
 }

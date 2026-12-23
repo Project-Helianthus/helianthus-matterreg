@@ -33,6 +33,12 @@ const (
 	// OriginOrdinal marks a TagList that numbers the endpoints of one device type.
 	// Declared is the tag namespace. A single endpoint carries no tag.
 	OriginOrdinal = "ordinal"
+	// OriginSides marks an enumeration built from the field rows of the same
+	// attribute, one for each side. A side counts where the cluster has the
+	// feature of its WithFeature. The code 0 of a side says that it is off; the
+	// attribute is 0 with every side off, the code of the one side that is not,
+	// and Both with more than one.
+	OriginSides = "sides"
 )
 
 // AbsentNull is the Absent value of a nullable attribute that is null where the
@@ -48,6 +54,10 @@ const AbsentNull = "null"
 // value; the first one that the resource lists in Choices is requested, and
 // without Choices the first one. Needs gives the FeatureMap bits of which a
 // Matter value needs one.
+//
+// Other is the operation of the other side of a row that can reach both: the
+// other setpoint of a setpoint write, and the cooling side of the raise or lower
+// command and of the system mode, whose own operation is the heating one.
 type CommandRow struct {
 	PartKey        string
 	ClusterID      uint32
@@ -62,6 +72,7 @@ type CommandRow struct {
 	Symbols  map[uint64][]string
 	Choices  string
 	Needs    map[uint64]uint32
+	Other    *CommandRow
 }
 
 // OperationRef is one operation, its capability and its argument.
@@ -80,11 +91,13 @@ type Range struct{ Minimum, Maximum int64 }
 
 // FeatureRule sets the bits of Mask where the resource publishes one of the
 // Elements, or where one of the attributes of the same cluster has one of the
-// values given for it.
+// values given for it. With And, the resource must also publish one element of
+// each of its groups.
 type FeatureRule struct {
 	Mask     uint32
 	Elements []string
 	Values   []AttributeValues
+	And      [][]string
 }
 
 // AttributeValues names an attribute of the same cluster and some of its values.
@@ -182,7 +195,9 @@ type Each struct {
 //     Field then has "[]" in place of an index. An entry needs all its members.
 //   - Zone: the element that names the time zone of the meter of the resource.
 //
-// A row of OriginFeatures needs one of the bits of Require.
+// A row of OriginFeatures needs one of the bits of Require. A declared row with
+// ByFeatures has the value given for the FeatureMap of its cluster. Both is the
+// value of a row of OriginSides with more than one side on.
 type AttributeRow struct {
 	PartKey     string
 	ClusterID   uint32
@@ -224,6 +239,8 @@ type AttributeRow struct {
 	Sign        *Sign
 	Features    []FeatureRule
 	Require     uint32
+	ByFeatures  map[uint32]any
+	Both        uint64
 }
 
 // ReportName names a missing mandatory row.
@@ -445,6 +462,9 @@ func cloneCommands(rows []CommandRow) []CommandRow {
 		for value, symbols := range out[i].Symbols {
 			out[i].Symbols[value] = slices.Clone(symbols)
 		}
+		if other := rows[i].Other; other != nil {
+			out[i].Other = &cloneCommands([]CommandRow{*other})[0]
+		}
 	}
 	return out
 }
@@ -462,6 +482,7 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 	for i := range out {
 		out[i].Declared = cloneValue(rows[i].Declared)
 		out[i].Symbols = maps.Clone(rows[i].Symbols)
+		out[i].ByFeatures = maps.Clone(rows[i].ByFeatures)
 		out[i].Qualifiers = slices.Clone(rows[i].Qualifiers)
 		out[i].Round = clonePointer(rows[i].Round)
 		out[i].Limit = clonePointer(rows[i].Limit)
@@ -478,6 +499,10 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 		out[i].Features = slices.Clone(rows[i].Features)
 		for j := range out[i].Features {
 			out[i].Features[j].Elements = slices.Clone(rows[i].Features[j].Elements)
+			out[i].Features[j].And = slices.Clone(rows[i].Features[j].And)
+			for k := range out[i].Features[j].And {
+				out[i].Features[j].And[k] = slices.Clone(rows[i].Features[j].And[k])
+			}
 			out[i].Features[j].Values = slices.Clone(rows[i].Features[j].Values)
 			for k := range out[i].Features[j].Values {
 				out[i].Features[j].Values[k].Values = slices.Clone(rows[i].Features[j].Values[k].Values)

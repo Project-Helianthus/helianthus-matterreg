@@ -86,16 +86,18 @@ type houseFact struct {
 // over three lenses as the catalog spreads them over its planes. An operation it
 // carries out sets the facts its arguments name and publishes a new cut.
 type house struct {
-	mu        sync.Mutex
-	kinds     map[string]string
-	order     []string
-	facts     []houseFact
-	measures  [][2]string
-	cuts      map[semreg.Digest]map[string]graph.LensResult
-	commits   []graph.CutRef
-	routes    bool
-	status    driver.OperationStatus
-	readback  func(element string, wished semreg.Value) semreg.Value
+	mu       sync.Mutex
+	kinds    map[string]string
+	order    []string
+	facts    []houseFact
+	measures [][2]string
+	cuts     map[semreg.Digest]map[string]graph.LensResult
+	commits  []graph.CutRef
+	routes   bool
+	status   driver.OperationStatus
+	readback func(element string, wished semreg.Value) semreg.Value
+	// refuses names an operation the device does not carry out.
+	refuses   semreg.DefinitionID
 	returning func()
 	requests  []driver.OperationRequest
 	requested []graph.LensRequest
@@ -105,9 +107,12 @@ func newHouse() *house {
 	return &house{kinds: map[string]string{}, cuts: map[semreg.Digest]map[string]graph.LensResult{}, status: command.StatusReadbackConfirmed}
 }
 
+// add lists a resource once; its facts can be stated again.
 func (h *house) add(id, kind string) {
+	if _, listed := h.kinds[id]; !listed {
+		h.order = append(h.order, id)
+	}
 	h.kinds[id] = kind
-	h.order = append(h.order, id)
 }
 
 func dimensionValue(value any) semreg.Value {
@@ -260,9 +265,12 @@ func (h *house) Capture(context.Context, driver.Filter) (driver.SemanticCut, err
 		snapshot.Services = []semreg.ServiceInstance{service}
 		seen := map[string]bool{}
 		for _, row := range profile.Commands {
-			references := []composition.OperationRef{{Operation: row.Operation, Capability: row.Capability}}
-			if row.Fallback != nil {
-				references = append(references, *row.Fallback)
+			var references []composition.OperationRef
+			for side := &row; side != nil; side = side.Other {
+				references = append(references, composition.OperationRef{Operation: side.Operation, Capability: side.Capability})
+				if side.Fallback != nil {
+					references = append(references, *side.Fallback)
+				}
 			}
 			for _, reference := range references {
 				if seen[reference.Operation] {
@@ -349,6 +357,9 @@ func (h *house) carryOut(request driver.OperationRequest) (driver.OperationResul
 	h.requests = append(h.requests, request)
 	if h.status != command.StatusReadbackConfirmed {
 		return driver.OperationResult{Status: h.status}, nil
+	}
+	if request.Operation.ID == h.refuses {
+		return driver.OperationResult{Status: command.StatusFailed}, nil
 	}
 	id := strings.TrimPrefix(string(request.AssetID), "asset.")
 	for _, argument := range request.Arguments {
@@ -1029,7 +1040,7 @@ func TestTheLimitsOfAZone(t *testing.T) {
 	}
 	h.taken()
 	report := h.change(func(h *house) { h.set("zone-a", "thermal.setpoint.occupied_heating", nil) })
-	if len(report.Endpoints) != 0 || len(report.Refused) != 1 || !slices.Equal(report.Refused[0].Missing, []string{"Thermostat.OccupiedHeatingSetpoint"}) {
+	if len(report.Endpoints) != 0 || len(report.Refused) != 1 || !slices.Equal(report.Refused[0].Missing, []string{"Thermostat.FeatureMap"}) {
 		t.Fatalf("a zone without a heating setpoint: %+v", report)
 	}
 }
@@ -1533,5 +1544,494 @@ func TestEveryLensIsReadFromTheCutOfTheCommand(t *testing.T) {
 	}
 	if want := []string{hierarchyLens, thermalLens, provenanceLens}; !slices.Equal(lenses, want) {
 		t.Fatalf("lenses %v, want %v", lenses, want)
+	}
+}
+
+const (
+	attrAbsMinCool uint32 = 0x0005
+	attrAbsMaxCool uint32 = 0x0006
+	attrCooling    uint32 = 0x0011
+	attrMinCool    uint32 = 0x0017
+	attrMaxCool    uint32 = 0x0018
+	attrDeadBand   uint32 = 0x0019
+
+	heatingSetpoint = "thermal.setpoint.occupied_heating"
+	coolingSetpoint = "thermal.setpoint.occupied_cooling"
+	heatingMode     = "thermal.mode.zone"
+	coolingMode     = "thermal.mode.zone_cooling"
+	deadBandLimit   = "thermal.limit.minimum_setpoint_deadband"
+
+	cooled       = "thermal.operation.set_occupied_cooling thermal.setpoint.occupied_cooling="
+	heatingModes = "thermal.operation.set_zone_mode thermal.mode.zone="
+	coolingModes = "thermal.operation.set_zone_cooling_mode thermal.mode.zone_cooling="
+)
+
+// kelvinOf is the text of a temperature argument of hundredths of a degree.
+func kelvinOf(hundredths int) string {
+	return valueText(*celsius(hundredths))
+}
+
+func heated(hundredths int) string  { return occupied + kelvinOf(hundredths) }
+func chilled(hundredths int) string { return cooled + kelvinOf(hundredths) }
+func difference(tenths int) *semreg.Value {
+	return quantityOf(fmt.Sprint(tenths), -1, "unit.kelvin")
+}
+
+// cooling states the cooling side of a zone.
+func (h *house) cooling(id string) {
+	h.set(id, coolingSetpoint, celsius(2500))
+	h.set(id, coolingMode, symbolOf(coolingMode, "auto"))
+	h.set(id, "thermal.limit.absolute_minimum_cooling_setpoint", celsius(1500))
+	h.set(id, "thermal.limit.absolute_maximum_cooling_setpoint", celsius(3600))
+	h.set(id, "thermal.limit.minimum_cooling_setpoint", celsius(1700))
+	h.set(id, "thermal.limit.maximum_cooling_setpoint", celsius(3200))
+}
+
+// cooledZone is a zone that only cools.
+func (h *house) cooledZone(id string) {
+	h.add(id, zoneKind)
+	h.set(id, "thermal.measurement.air_temperature", celsius(2600))
+	h.cooling(id)
+}
+
+// combinedZone heats and cools, with a dead band of 2 K.
+func (h *house) combinedZone(id string) {
+	h.zone(id)
+	h.cooling(id)
+	h.set(id, deadBandLimit, difference(20))
+}
+
+// stale keeps a fact published without a usable value.
+func (h *house) stale(id, element string) {
+	for i := range h.facts {
+		if string(h.facts[i].fact.Subject) == id && string(h.facts[i].fact.Key.FactID) == element {
+			h.facts[i].fact.Candidates[0].Quality.Freshness = semreg.FreshnessStale
+			h.facts[i].fact.Evaluation[0].Freshness = semreg.FreshnessStale
+		}
+	}
+}
+
+// attributes returns the attribute IDs of a thermostat, the global ones apart.
+func (h *heating) attributes(id string) []uint32 {
+	h.t.Helper()
+	var out []uint32
+	list, _ := h.read(h.endpoint(id), clusterThermostat, attrAttributeList).([]any)
+	for _, item := range list {
+		if attribute, _ := item.(uint64); attribute < 0xFFF8 {
+			out = append(out, uint32(attribute))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+var (
+	heatingAttributes  = []uint32{attrAbsMinHeat, attrAbsMaxHeat, attrHeating, attrMinHeat, attrMaxHeat}
+	coolingAttributes  = []uint32{attrAbsMinCool, attrAbsMaxCool, attrCooling, attrMinCool, attrMaxCool}
+	commonAttributes   = []uint32{attrLocalTemperature, attrControlSequence, attrSystemMode}
+	combinedAttributes = slices.Concat(commonAttributes, heatingAttributes, coolingAttributes, []uint32{attrDeadBand})
+)
+
+func ascending(ids ...[]uint32) []uint32 {
+	out := slices.Concat(ids...)
+	slices.Sort(out)
+	return out
+}
+
+// combined are the values of a combinedZone.
+func combined() map[uint32]any {
+	return map[uint32]any{
+		attrFeatureMap: uint64(35), attrControlSequence: uint64(4), attrSystemMode: uint64(1), attrLocalTemperature: int64(2100),
+		attrHeating: int64(2100), attrCooling: int64(2500), attrDeadBand: int64(20),
+		attrAbsMinHeat: int64(500), attrAbsMaxHeat: int64(3500), attrMinHeat: int64(700), attrMaxHeat: int64(3000),
+		attrAbsMinCool: int64(1500), attrAbsMaxCool: int64(3600), attrMinCool: int64(1700), attrMaxCool: int64(3200),
+	}
+}
+
+// TestAZoneHasTheSidesItPublishes reads a zone that heats, one that cools and one
+// that does both.
+func TestAZoneHasTheSidesItPublishes(t *testing.T) {
+	h := startHeating(t, func(h *house) {
+		h.zone("zone-heat")
+		h.cooledZone("zone-cool")
+		h.combinedZone("zone-both")
+	})
+	for _, id := range []string{"zone-heat", "zone-cool", "zone-both"} {
+		if got := deviceTypes(h, h.endpoint(id)); got[0] != 0x0301 {
+			t.Errorf("%s has device type 0x%04X", id, got[0])
+		}
+	}
+	h.expect(h.endpoint("zone-heat"), clusterThermostat, map[uint32]any{
+		attrFeatureMap: uint64(1), attrControlSequence: uint64(2), attrSystemMode: uint64(4), attrHeating: int64(2100),
+	})
+	h.expect(h.endpoint("zone-cool"), clusterThermostat, map[uint32]any{
+		attrFeatureMap: uint64(2), attrControlSequence: uint64(0), attrSystemMode: uint64(3), attrLocalTemperature: int64(2600),
+		attrCooling: int64(2500), attrAbsMinCool: int64(1500), attrAbsMaxCool: int64(3600), attrMinCool: int64(1700), attrMaxCool: int64(3200),
+	})
+	h.expect(h.endpoint("zone-both"), clusterThermostat, combined())
+	for id, want := range map[string][]uint32{
+		"zone-heat": ascending(commonAttributes, heatingAttributes),
+		"zone-cool": ascending(commonAttributes, coolingAttributes),
+		"zone-both": ascending(combinedAttributes),
+	} {
+		if got := h.attributes(id); !slices.Equal(got, want) {
+			t.Errorf("%s: attributes %x, want %x", id, got, want)
+		}
+	}
+}
+
+// TestAPairOfFactsMakesASide takes each fact of a side away from a combined zone
+// and from a zone with that side alone. A setpoint and a mode make a side.
+func TestAPairOfFactsMakesASide(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a"); h.cooledZone("zone-b") })
+	for element, want := range map[string]struct {
+		features, sequence, mode uint64
+	}{
+		heatingSetpoint: {2, 0, 3}, heatingMode: {2, 0, 3}, coolingSetpoint: {1, 2, 4}, coolingMode: {1, 2, 4},
+	} {
+		h.change(func(h *house) { h.set("zone-a", element, nil) })
+		h.expect(h.endpoint("zone-a"), clusterThermostat, map[uint32]any{
+			attrFeatureMap: want.features, attrControlSequence: want.sequence, attrSystemMode: want.mode,
+		})
+		h.change(func(h *house) { h.combinedZone("zone-a") })
+		h.expect(h.endpoint("zone-a"), clusterThermostat, combined())
+	}
+	for _, element := range []string{coolingSetpoint, coolingMode} {
+		report := h.change(func(h *house) { h.set("zone-b", element, nil) })
+		if len(report.Refused) != 1 || report.Refused[0].ResourceID != "zone-b" || !slices.Equal(report.Refused[0].Missing, []string{"Thermostat.FeatureMap"}) {
+			t.Fatalf("without %s: %+v", element, report)
+		}
+		h.change(func(h *house) { h.cooledZone("zone-b") })
+		h.endpoint("zone-b")
+	}
+}
+
+// TestTheSystemModeFollowsBothZoneModes reads every pair of an off and an on
+// mode.
+func TestTheSystemModeFollowsBothZoneModes(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a") })
+	at := h.endpoint("zone-a")
+	for _, state := range []struct {
+		heating, cooling string
+		want             uint64
+	}{
+		{"off", "off", 0}, {"comfort", "off", 4}, {"off", "eco", 3}, {"eco", "on", 1}, {"on", "auto", 1}, {"auto", "off", 4}, {"off", "on", 3},
+	} {
+		h.change(func(h *house) {
+			h.set("zone-a", heatingMode, symbolOf(heatingMode, state.heating))
+			h.set("zone-a", coolingMode, symbolOf(coolingMode, state.cooling))
+		})
+		h.expect(at, clusterThermostat, map[uint32]any{attrSystemMode: state.want})
+	}
+}
+
+// TestAModeThatBecomesUnavailable keeps the last system mode and serves the other
+// values, and a zone that appears without a usable mode is not mounted.
+func TestAModeThatBecomesUnavailable(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a"); h.cooledZone("zone-b"); h.zone("zone-d") })
+	at, only := h.endpoint("zone-a"), h.endpoint("zone-b")
+	h.change(func(h *house) {
+		h.stale("zone-d", heatingMode)
+		h.set("zone-d", heatingSetpoint, celsius(1900))
+	})
+	h.expect(h.endpoint("zone-d"), clusterThermostat, map[uint32]any{attrSystemMode: uint64(4), attrHeating: int64(1900), attrFeatureMap: uint64(1)})
+	for _, unavailable := range []string{heatingMode, coolingMode} {
+		h.change(func(h *house) {
+			h.combinedZone("zone-a")
+			h.stale("zone-a", unavailable)
+			h.set("zone-a", coolingSetpoint, celsius(2600))
+		})
+		h.expect(at, clusterThermostat, map[uint32]any{attrSystemMode: uint64(1), attrCooling: int64(2600), attrFeatureMap: uint64(35)})
+		// The other side turns off; the joined mode is not taken from it alone.
+		other, side := coolingMode, "zone-a"
+		if unavailable == coolingMode {
+			other = heatingMode
+		}
+		h.change(func(h *house) { h.set(side, other, symbolOf(other, "off")) })
+		h.expect(at, clusterThermostat, map[uint32]any{attrSystemMode: uint64(1)})
+	}
+	h.change(func(h *house) {
+		h.cooledZone("zone-b")
+		h.stale("zone-b", coolingMode)
+	})
+	h.expect(only, clusterThermostat, map[uint32]any{attrSystemMode: uint64(3)})
+	report := h.change(func(h *house) {
+		h.cooledZone("zone-c")
+		h.stale("zone-c", coolingMode)
+	})
+	if len(report.Refused) != 1 || report.Refused[0].ResourceID != "zone-c" || !slices.Equal(report.Refused[0].Missing, []string{"Thermostat.SystemMode"}) {
+		t.Fatalf("a new zone without a usable mode: %+v", report)
+	}
+}
+
+// TestAPublishedPairIsServedAsPublished keeps a heating setpoint above the
+// cooling setpoint: the adjustment of the SDK's server is for a controller.
+func TestAPublishedPairIsServedAsPublished(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a") })
+	at := h.endpoint("zone-a")
+	heating, cooling := h.subscribe(at, clusterThermostat, attrHeating), h.subscribe(at, clusterThermostat, attrCooling)
+	for _, pair := range []struct{ heating, cooling, band int }{
+		{2700, 2400, 0}, {2300, 2400, 0}, {2200, 2400, 20}, {2400, 2400, 0},
+	} {
+		h.change(func(h *house) {
+			h.set("zone-a", heatingSetpoint, celsius(pair.heating))
+			h.set("zone-a", coolingSetpoint, celsius(pair.cooling))
+		})
+		h.expect(at, clusterThermostat, map[uint32]any{
+			attrHeating: int64(pair.heating), attrCooling: int64(pair.cooling), attrDeadBand: int64(pair.band),
+			attrMinHeat: int64(700), attrMaxHeat: int64(3000), attrMinCool: int64(1700), attrMaxCool: int64(3200),
+		})
+		h.awaitLast("the heating setpoint", heating, int64(pair.heating))
+		h.awaitLast("the cooling setpoint", cooling, int64(pair.cooling))
+	}
+	// Published limits are not held to the other side either.
+	h.change(func(h *house) {
+		h.set("zone-a", "thermal.limit.minimum_cooling_setpoint", celsius(600))
+		h.set("zone-a", "thermal.limit.absolute_minimum_cooling_setpoint", celsius(550))
+	})
+	h.expect(at, clusterThermostat, map[uint32]any{attrAbsMinCool: int64(550), attrMinCool: int64(600), attrAbsMinHeat: int64(500), attrMinHeat: int64(700)})
+}
+
+// TestTheDeclaredLimitsOfACombinedZoneKeepTheDeadBand covers a zone that
+// publishes no absolute limit and no dead band.
+func TestTheDeclaredLimitsOfACombinedZoneKeepTheDeadBand(t *testing.T) {
+	absolute := []string{
+		"thermal.limit.absolute_minimum_heating_setpoint", "thermal.limit.absolute_maximum_heating_setpoint",
+		"thermal.limit.absolute_minimum_cooling_setpoint", "thermal.limit.absolute_maximum_cooling_setpoint",
+	}
+	h := startHeating(t, func(h *house) {
+		h.combinedZone("zone-a")
+		for _, element := range absolute {
+			h.set("zone-a", element, nil)
+		}
+	})
+	at := h.endpoint("zone-a")
+	h.expect(at, clusterThermostat, map[uint32]any{
+		attrAbsMinHeat: int64(-5000), attrAbsMaxHeat: int64(14800), attrAbsMinCool: int64(-4800), attrAbsMaxCool: int64(15000), attrDeadBand: int64(20),
+	})
+	h.change(func(h *house) { h.set("zone-a", deadBandLimit, nil) })
+	h.expect(at, clusterThermostat, map[uint32]any{
+		attrAbsMinHeat: int64(-5000), attrAbsMaxHeat: int64(15000), attrAbsMinCool: int64(-5000), attrAbsMaxCool: int64(15000), attrDeadBand: int64(0),
+	})
+}
+
+// TestAWriteOfASetpointKeepsTheDeadBand writes each setpoint of a combined zone.
+func TestAWriteOfASetpointKeepsTheDeadBand(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a") })
+	at := h.endpoint("zone-a")
+	for _, step := range []struct {
+		attribute        uint32
+		value            int16
+		sent             []string
+		heating, cooling int64
+	}{
+		{attrHeating, 2200, []string{heated(2200)}, 2200, 2500},
+		{attrHeating, 2400, []string{heated(2400), chilled(2600)}, 2400, 2600},
+		{attrCooling, 2700, []string{chilled(2700)}, 2400, 2700},
+		{attrCooling, 2300, []string{chilled(2300), heated(2100)}, 2100, 2300},
+		// The constructor values of the SDK's server are writes like any other.
+		{attrHeating, 2000, []string{heated(2000)}, 2000, 2300},
+		{attrCooling, 2600, []string{chilled(2600)}, 2000, 2600},
+		// The reported value requests nothing.
+		{attrCooling, 2600, nil, 2000, 2600},
+		{attrHeating, 2000, nil, 2000, 2600},
+	} {
+		if status := h.write(at, clusterThermostat, step.attribute, spec.Int16(step.value)); status != im.StatusSuccess {
+			t.Fatalf("0x%04X = %d: %v", step.attribute, step.value, status)
+		}
+		h.sent(step.sent...)
+		h.refresh()
+		h.expect(at, clusterThermostat, map[uint32]any{attrHeating: step.heating, attrCooling: step.cooling, attrDeadBand: int64(20)})
+	}
+}
+
+// TestTheWritesOfACoolingOnlyZone covers the cooling setpoint, its limits, the
+// system mode and the raise or lower command.
+func TestTheWritesOfACoolingOnlyZone(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.cooledZone("zone-a") })
+	at := h.endpoint("zone-a")
+	write := func(attribute uint32, value spec.Encodable, reads any, sent ...string) {
+		t.Helper()
+		if status := h.write(at, clusterThermostat, attribute, value); status != im.StatusSuccess {
+			t.Errorf("0x%04X: %v", attribute, status)
+		}
+		h.sent(sent...)
+		h.refresh()
+		h.expect(at, clusterThermostat, map[uint32]any{attribute: reads})
+	}
+	write(attrCooling, spec.Int16(2400), int64(2400), chilled(2400))
+	write(attrMinCool, spec.Int16(1800), int64(1800), "thermal.operation.set_minimum_cooling_setpoint thermal.limit.minimum_cooling_setpoint="+kelvinOf(1800))
+	write(attrMaxCool, spec.Int16(3100), int64(3100), "thermal.operation.set_maximum_cooling_setpoint thermal.limit.maximum_cooling_setpoint="+kelvinOf(3100))
+	write(attrSystemMode, spec.Uint8(0), uint64(0), coolingModes+"off")
+	write(attrSystemMode, spec.Uint8(3), uint64(3), coolingModes+"auto")
+	write(attrSystemMode, spec.Uint8(3), uint64(3))
+
+	raise := func(mode thermostat.SetpointRaiseLowerModeEnum, amount int8, want im.StatusCode, sent ...string) {
+		t.Helper()
+		if status := h.invoke(at, clusterThermostat, 0, thermostat.SetpointRaiseLowerRequest{Mode: mode, Amount: amount}); status != want {
+			t.Errorf("mode %d by %d: %v, want %v", mode, amount, status, want)
+		}
+		h.sent(sent...)
+		h.refresh()
+	}
+	raise(thermostat.SetpointRaiseLowerModeCool, 5, im.StatusSuccess, chilled(2450))
+	raise(thermostat.SetpointRaiseLowerModeBoth, -5, im.StatusSuccess, chilled(2400))
+	raise(thermostat.SetpointRaiseLowerModeCool, 127, im.StatusSuccess, chilled(3100))
+	raise(thermostat.SetpointRaiseLowerModeHeat, 5, im.StatusFailure)
+
+	for name, attempt := range map[string]struct {
+		attribute uint32
+		value     spec.Encodable
+		want      im.StatusCode
+	}{
+		"setpoint below the limits":  {attrCooling, spec.Int16(1799), im.StatusConstraintError},
+		"setpoint above the limits":  {attrCooling, spec.Int16(3101), im.StatusConstraintError},
+		"minimum below the absolute": {attrMinCool, spec.Int16(1499), im.StatusConstraintError},
+		"maximum above the absolute": {attrMaxCool, spec.Int16(3601), im.StatusConstraintError},
+		"minimum above the maximum":  {attrMinCool, spec.Int16(3101), im.StatusConstraintError},
+		"maximum below the minimum":  {attrMaxCool, spec.Int16(1799), im.StatusConstraintError},
+		"a heating mode":             {attrSystemMode, spec.Uint8(4), im.StatusFailure},
+		"an automatic mode":          {attrSystemMode, spec.Uint8(1), im.StatusFailure},
+	} {
+		if status := h.write(at, clusterThermostat, attempt.attribute, attempt.value); status == im.StatusSuccess ||
+			(attempt.attribute != attrSystemMode && status != attempt.want) {
+			t.Errorf("%s: status %v, want %v", name, status, attempt.want)
+		}
+		h.sent()
+	}
+
+	h.house.status = command.StatusFailed
+	if status := h.write(at, clusterThermostat, attrCooling, spec.Int16(2200)); status != im.StatusFailure {
+		t.Errorf("a refused setpoint: %v", status)
+	}
+	h.sent(chilled(2200))
+	if status := h.write(at, clusterThermostat, attrSystemMode, spec.Uint8(0)); status != im.StatusFailure {
+		t.Errorf("a refused mode: %v", status)
+	}
+	h.sent(coolingModes + "off")
+	h.refresh()
+	h.expect(at, clusterThermostat, map[uint32]any{attrCooling: int64(3100), attrSystemMode: uint64(3)})
+}
+
+// TestTheSystemModeOfACombinedZoneRequestsTheSidesItChanges writes every mode
+// from every other one.
+func TestTheSystemModeOfACombinedZoneRequestsTheSidesItChanges(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a") })
+	at := h.endpoint("zone-a")
+	for _, step := range []struct {
+		mode uint8
+		sent []string
+	}{
+		{4, []string{coolingModes + "off"}},
+		{3, []string{heatingModes + "off", coolingModes + "auto"}},
+		{1, []string{heatingModes + "auto"}},
+		{0, []string{heatingModes + "off", coolingModes + "off"}},
+		{3, []string{coolingModes + "auto"}},
+		{4, []string{heatingModes + "auto", coolingModes + "off"}},
+		{0, []string{heatingModes + "off"}},
+		{1, []string{heatingModes + "auto", coolingModes + "auto"}},
+		{1, nil},
+		{3, []string{heatingModes + "off"}},
+	} {
+		if status := h.write(at, clusterThermostat, attrSystemMode, spec.Uint8(step.mode)); status != im.StatusSuccess {
+			t.Fatalf("mode %d: %v", step.mode, status)
+		}
+		h.sent(step.sent...)
+		h.refresh()
+		h.expect(at, clusterThermostat, map[uint32]any{attrSystemMode: uint64(step.mode)})
+	}
+	if status := h.write(at, clusterThermostat, attrSystemMode, spec.Uint8(5)); status != im.StatusFailure {
+		t.Errorf("a mode without an operation: %v", status)
+	}
+	h.sent()
+
+	// One side is refused and the other stands.
+	h.refuses = "thermal.operation.set_zone_cooling_mode"
+	if status := h.write(at, clusterThermostat, attrSystemMode, spec.Uint8(4)); status != im.StatusFailure {
+		t.Errorf("a half refused mode: %v", status)
+	}
+	h.sent(heatingModes+"auto", coolingModes+"off")
+	h.refresh()
+	h.expect(at, clusterThermostat, map[uint32]any{attrSystemMode: uint64(1)})
+}
+
+// TestARefusedSideOfACombinedWrite covers a companion outside the limits of its
+// side and a companion the device refuses.
+func TestARefusedSideOfACombinedWrite(t *testing.T) {
+	h := startHeating(t, func(h *house) {
+		h.combinedZone("zone-a")
+		h.set("zone-a", "thermal.limit.minimum_heating_setpoint", celsius(1600))
+		h.set("zone-a", "thermal.limit.maximum_cooling_setpoint", celsius(2900))
+	})
+	at := h.endpoint("zone-a")
+	for name, attempt := range map[string]struct {
+		attribute uint32
+		value     int16
+	}{
+		"heating would fall below its limits": {attrCooling, 1700},
+		"cooling would rise above its limits": {attrHeating, 2800},
+		"heating outside its own limits":      {attrHeating, 1599},
+		"cooling outside its own limits":      {attrCooling, 2901},
+	} {
+		if status := h.write(at, clusterThermostat, attempt.attribute, spec.Int16(attempt.value)); status != im.StatusConstraintError {
+			t.Errorf("%s: %v", name, status)
+		}
+		h.sent()
+	}
+
+	h.refuses = "thermal.operation.set_occupied_cooling"
+	if status := h.write(at, clusterThermostat, attrHeating, spec.Int16(2400)); status != im.StatusFailure {
+		t.Errorf("a refused companion: %v", status)
+	}
+	h.sent(heated(2400), chilled(2600))
+	h.refresh()
+	// Both follow what is read back; the pair no longer keeps the dead band.
+	h.expect(at, clusterThermostat, map[uint32]any{attrHeating: int64(2400), attrCooling: int64(2500), attrDeadBand: int64(0)})
+
+	// The written side is refused and the companion stands.
+	h.change(func(h *house) { h.set("zone-a", heatingSetpoint, celsius(2100)) })
+	h.refuses = "thermal.operation.set_occupied_heating"
+	if status := h.write(at, clusterThermostat, attrCooling, spec.Int16(2200)); status != im.StatusFailure {
+		t.Errorf("a refused heating companion: %v", status)
+	}
+	h.sent(chilled(2200), heated(2000))
+	h.refresh()
+	h.expect(at, clusterThermostat, map[uint32]any{attrHeating: int64(2100), attrCooling: int64(2200)})
+
+	h.refuses = ""
+	if status := h.write(at, clusterThermostat, attrDeadBand, spec.Int8(30)); status != im.StatusSuccess {
+		t.Errorf("dead band: %v", status)
+	}
+	h.sent()
+}
+
+// TestTheRaiseOrLowerCommandOfACombinedZone moves one and both setpoints.
+func TestTheRaiseOrLowerCommandOfACombinedZone(t *testing.T) {
+	h := startHeating(t, func(h *house) { h.combinedZone("zone-a") })
+	at := h.endpoint("zone-a")
+	for _, step := range []struct {
+		mode             thermostat.SetpointRaiseLowerModeEnum
+		amount           int8
+		sent             []string
+		heating, cooling int64
+	}{
+		{thermostat.SetpointRaiseLowerModeHeat, 5, []string{heated(2150)}, 2150, 2500},
+		{thermostat.SetpointRaiseLowerModeCool, 5, []string{chilled(2550)}, 2150, 2550},
+		{thermostat.SetpointRaiseLowerModeBoth, -5, []string{heated(2100), chilled(2500)}, 2100, 2500},
+		{thermostat.SetpointRaiseLowerModeHeat, 30, []string{heated(2400), chilled(2600)}, 2400, 2600},
+		{thermostat.SetpointRaiseLowerModeCool, -30, []string{chilled(2300), heated(2100)}, 2100, 2300},
+		// Heating stops where cooling can still keep the dead band.
+		{thermostat.SetpointRaiseLowerModeHeat, 127, []string{heated(3000), chilled(3200)}, 3000, 3200},
+		// Cooling stops at its own limit, which heating can keep.
+		{thermostat.SetpointRaiseLowerModeCool, -127, []string{chilled(1930), heated(1730)}, 1730, 1930},
+		{thermostat.SetpointRaiseLowerModeCool, -127, []string{chilled(1700), heated(1500)}, 1500, 1700},
+		{thermostat.SetpointRaiseLowerModeCool, -127, []string{chilled(1700)}, 1500, 1700},
+	} {
+		if status := h.invoke(at, clusterThermostat, 0, thermostat.SetpointRaiseLowerRequest{Mode: step.mode, Amount: step.amount}); status != im.StatusSuccess {
+			t.Fatalf("mode %d by %d: %v", step.mode, step.amount, status)
+		}
+		h.sent(step.sent...)
+		h.refresh()
+		h.expect(at, clusterThermostat, map[uint32]any{attrHeating: step.heating, attrCooling: step.cooling})
 	}
 }

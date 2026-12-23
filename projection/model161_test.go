@@ -99,14 +99,12 @@ func TestAA03TargetAndFullLedger(t *testing.T) {
 
 // inTarget161 reports whether the target maps an item besides the current.
 func inTarget161(kind projection.ItemKind, id semreg.DefinitionID) bool {
-	return slices.Contains(mapped161[kind], id) || slices.Contains(uncarried161[kind], id)
+	return slices.Contains(mapped161[kind], id)
 }
 
 func targetItems161() (count int) {
-	for _, items := range []map[projection.ItemKind][]semreg.DefinitionID{mapped161, uncarried161} {
-		for _, ids := range items {
-			count += len(ids)
-		}
+	for _, ids := range mapped161 {
+		count += len(ids)
 	}
 	return count
 }
@@ -114,7 +112,7 @@ func targetItems161() (count int) {
 // The ledger of the 1.6.1 target states every item the target maps as withheld
 // with the reason of the target, and no other item. Mutations caught: a mapped
 // item left unmapped, an identifier no pack defines, a changed 1.7 ledger, an
-// item no profile carries that is said to be carried.
+// cooling item of a zone said to be carried by no profile.
 func TestAA03LedgerFollowsTheTarget(t *testing.T) {
 	_, historical := Ledger()
 	_, rows := Ledger161()
@@ -133,8 +131,8 @@ func TestAA03LedgerFollowsTheTarget(t *testing.T) {
 		if err := row.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		if uncarried := slices.Contains(uncarried161[row.Kind], row.ItemID); uncarried == strings.HasPrefix(row.Loss[0].Description, "the endpoint profiles carry") {
-			t.Fatalf("%s carried by a profile: %v", row.ItemID, !uncarried)
+		if !strings.HasPrefix(row.Loss[0].Description, "the endpoint profiles carry") {
+			t.Fatalf("%s is carried by a profile: %s", row.ItemID, row.Loss[0].Description)
 		}
 	}
 	if want := targetItems161(); mapped != want {
