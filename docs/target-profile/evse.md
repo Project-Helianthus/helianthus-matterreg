@@ -221,16 +221,23 @@ charger appears once.
 | `phase`, one for each phase of the charger that publishes a value | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Power Topology with TREE |
 | `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PA and PFR |
 
+The `device_energy_management` part is there only while the charger publishes
+every one of `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`,
+`.maximum_power` and `.opt_out`, the two powers with a stated direction. It goes
+when one of them is no longer published and comes back with the number it had.
+
 The sensors carry a number tag where the charger has more than one. Identify and
 Temperature Measurement are not mounted.
 
 | Attribute | Element | Without a fact |
 | --- | --- | --- |
 | `State` | `evse.status.state` of the one connector | null |
-| `SupplyState`, `FaultState` | `evse.status.supply`, `evse.status.fault_cause` | no endpoint |
+| `SupplyState` | `evse.status.supply` | `Disabled` while `evse.limit.allocated_current` of the one connector is 0, else `ChargingEnabled` |
+| `FaultState` | `evse.status.fault_cause` | `Other` while `evse.status.fault` is present or `evse.status.state` of the one connector is `fault`, else `NoError` |
 | `ChargingEnabledUntil` | `evse.limit.charging_enabled_until` | null |
-| `CircuitCapacity` | `evse.limit.configured_current` | no endpoint |
-| `MinimumChargeCurrent`, `MaximumChargeCurrent` | `evse.limit.minimum_charge_current`, `evse.limit.allocated_current` of the one connector | no endpoint |
+| `CircuitCapacity` | `evse.limit.configured_current` | 0 mA |
+| `MinimumChargeCurrent` | `evse.limit.minimum_charge_current` of the one connector | 6000 mA |
+| `MaximumChargeCurrent` | `evse.limit.allocated_current` of the one connector | `evse.limit.configured_current`, without it 0 mA |
 | `UserMaximumChargeCurrent` | `evse.limit.user_maximum_charge_current` | not served |
 | `NextChargeStartTime`, `NextChargeTargetTime`, `NextChargeRequiredEnergy`, `NextChargeTargetSoC` | `evse.target.next_start`, `.next_target_time`, `.next_required_energy`, `.next_state_of_charge` | null |
 | `ApproximateEVEfficiency` | `evse.vehicle.approximate_efficiency`, from metres for each joule to kilometres for each kilowatt-hour, times 1000 (factor 3600000) | null |
@@ -239,7 +246,18 @@ Temperature Measurement are not mounted.
 | `CumulativeEnergyImported` of `electrical_sensor` | `evse.energy.lifetime` of the one meter | null |
 | `ActivePower`, `Voltage`, `ActiveCurrent` of `phase` | `evse.ac.active_power`, `evse.ac.voltage`, `evse.ac.current` of the phase | null |
 | `Accuracy` of all sensors | `evse.accuracy.*` of the one meter, by measurement type | the widest range the data model admits |
-| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no endpoint |
+| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no `device_energy_management` part |
+
+A published value always comes before a rule. A charger that publishes only its
+configured and its allocated current has an endpoint. `evse.status.fault` is read
+only for `FaultState`. While a fact that a rule reads is published without a
+usable value and no rule applies, the attribute keeps what it had, and has the
+last value of the table where it had nothing. A connector is
+one where the charger has exactly one; with several, their values are not read.
+
+**Requirement not met.** The device type requires a Device Energy Management
+part. A charger that does not publish every `energy.esa.*` value named above has
+none and does not conform.
 
 `SessionID` and `Forecast` are null. The modes are the two the target declares,
 and `CurrentMode` is `Manual`. No operation sets the mode, so `ChangeToMode`

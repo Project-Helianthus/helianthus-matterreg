@@ -36,7 +36,7 @@ const (
 
 var batteryAttributes = []string{
 	"BatVoltage", "BatPercentRemaining", "BatTimeRemaining", "ActiveBatFaults",
-	"BatCapacity", "BatTimeToFullCharge", "BatChargingCurrent", "ActiveBatChargeFaults",
+	"BatTimeToFullCharge", "BatChargingCurrent", "ActiveBatChargeFaults",
 }
 
 // Kinds returns the resource kinds this profile composes.
@@ -137,6 +137,10 @@ func direct() []composition.AttributeRow {
 // Parts returns the parts in their declared geometry. A pack states the status,
 // order and description of one power source, which is its battery.
 func Parts() []composition.PartSpec {
+	// The energy part is there only while the pack publishes all its values.
+	energy := partrows.Part(RoleDeviceEnergyMgmt, deviceenergymanagement.DeviceTypeID, deviceenergymanagement.DeviceTypeRevision, 0,
+		deviceenergymanagement.Rows(RoleDeviceEnergyMgmt, false), deviceenergymanagement.Table())
+	energy.Complete = true
 	source := func(role string, tag int, rows []composition.AttributeRow) composition.PartSpec {
 		return partrows.Part(role, PowerSourceDeviceTypeID, PowerSourceRevision, tag, rows, powersource.Table())
 	}
@@ -149,8 +153,7 @@ func Parts() []composition.PartSpec {
 		source(RolePowerSourceBattery, 2, powersource.BatteryRows(RolePowerSourceBattery, pack)),
 		sensor(RoleElectricalSensorAC, 1, alternating()),
 		sensor(RoleElectricalSensorDC, 2, direct()),
-		partrows.Part(RoleDeviceEnergyMgmt, deviceenergymanagement.DeviceTypeID, deviceenergymanagement.DeviceTypeRevision, 0,
-			deviceenergymanagement.Rows(RoleDeviceEnergyMgmt, false), deviceenergymanagement.Table()),
+		energy,
 	}
 }
 

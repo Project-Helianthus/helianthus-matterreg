@@ -45,6 +45,14 @@ func orUnit(row composition.AttributeRow, element string) composition.AttributeR
 	return partrows.OrNull(row)
 }
 
+// faults is the row of ActiveBatFaults. Where the pack states no fault list, the
+// list has the one entry Unspecified while its protection is active or it has an
+// alarm, and is empty otherwise.
+func faults(pack partrows.Subject, list composition.AttributeRow) composition.AttributeRow {
+	return partrows.While(partrows.OrDeclared(list, []any{}), []any{0},
+		pack.Is("storage.status.protection", "active"), pack.Is("storage.status.alarm", "present"))
+}
+
 // BatteryRows returns the rows of the rechargeable battery that pack names. The
 // data model conforms BatTimeToFullCharge, BatChargingCurrent and
 // ActiveBatChargeFaults to RECHG, so the feature is set besides BAT.
@@ -60,12 +68,12 @@ func BatteryRows(part string, pack partrows.Subject) []composition.AttributeRow 
 		partrows.OrNull(unit.Rounded(0x000B, power+"battery_voltage", "volt_to_millivolt", 0, math.MaxUint32-1)),
 		partrows.OrNull(pack.Rounded(0x000C, "storage.state.soc", "ratio_to_half_percent", 0, 200)),
 		orUnit(pack.Rounded(0x000D, "storage.state.time_remaining", "second", 0, math.MaxUint32-1), "battery_time_remaining"),
-		pack.Coded(0x000E, "storage.status.charge_level", map[string]uint64{"ok": 0, "warning": 1, "critical": 2}),
-		pack.Fact(0x000F, "storage.status.replacement_needed", "boolean"),
+		partrows.OrDeclared(pack.Coded(0x000E, "storage.status.charge_level", map[string]uint64{"ok": 0, "warning": 1, "critical": 2}), 0),
+		partrows.OrDeclared(pack.Fact(0x000F, "storage.status.replacement_needed", "boolean"), false),
 		partrows.OrDeclared(unit.Coded(0x0010, power+"battery_replaceability", map[string]uint64{
 			"unspecified": 0, "not_replaceable": 1, "user_replaceable": 2, "factory_replaceable": 3,
 		}), 0),
-		entries(0x0012, "storage.status.faults", "unspecified", "over_temperature", "under_temperature"),
+		faults(pack, entries(0x0012, "storage.status.faults", "unspecified", "over_temperature", "under_temperature")),
 		unit.Rounded(0x0018, power+"battery_capacity", "ampere_hour_to_milliampere_hour", 0, math.MaxUint32),
 		partrows.OrDeclared(unit.Coded(0x001A, power+"battery_charge_state", map[string]uint64{
 			"unknown": 0, "charging": 1, "full": 2, "not_charging": 3,
@@ -73,15 +81,15 @@ func BatteryRows(part string, pack partrows.Subject) []composition.AttributeRow 
 		orUnit(pack.Rounded(0x001B, "storage.state.time_to_full", "second", 0, math.MaxUint32-1), "battery_time_to_full"),
 		partrows.OrDeclared(unit.Fact(0x001C, power+"battery_functional_while_charging", "boolean"), true),
 		partrows.OrNull(unit.Rounded(0x001D, power+"battery_charging_current", "ampere_to_milliampere", 0, math.MaxUint32-1)),
-		entries(0x001E, "storage.status.charge_faults", "unspecified", "ambient_too_hot", "ambient_too_cold",
+		partrows.OrDeclared(entries(0x001E, "storage.status.charge_faults", "unspecified", "ambient_too_hot", "ambient_too_cold",
 			"battery_too_hot", "battery_too_cold", "battery_absent", "battery_over_voltage", "battery_under_voltage",
-			"charger_over_voltage", "charger_under_voltage", "safety_timeout"),
+			"charger_over_voltage", "charger_under_voltage", "safety_timeout"), []any{}),
 	)
 	return partrows.Cluster{
 		Table: Table(), Features: []string{"BAT", "RECHG"},
 		Attributes: []string{
 			"BatVoltage", "BatPercentRemaining", "BatTimeRemaining", "ActiveBatFaults",
-			"BatCapacity", "BatTimeToFullCharge", "BatChargingCurrent", "ActiveBatChargeFaults",
+			"BatTimeToFullCharge", "BatChargingCurrent", "ActiveBatChargeFaults",
 		},
 	}.State(part, rows...)
 }

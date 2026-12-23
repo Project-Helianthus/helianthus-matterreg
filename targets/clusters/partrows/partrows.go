@@ -187,6 +187,22 @@ func OrDeclared(row composition.AttributeRow, value any) composition.AttributeRo
 	return row
 }
 
+// Is is the condition that the fact of element of the subject is value: a symbol
+// by the last part of its name, or an integer in the unit of the fact.
+func (s Subject) Is(element string, value any) composition.Condition {
+	if symbol, ok := value.(string); ok {
+		value = element + "." + symbol
+	}
+	return composition.Condition{Fact: s.Fact(0, element, ""), Is: value}
+}
+
+// While lets value stand in, before the declared one, where the fact of the row
+// is not published and one of the conditions holds.
+func While(row composition.AttributeRow, value any, conditions ...composition.Condition) composition.AttributeRow {
+	row.While = &composition.While{Value: value, Any: conditions}
+	return row
+}
+
 // Accuracy names the accuracy facts of a subject: Prefix is the first part of
 // their names. The zero value names none.
 type Accuracy struct {

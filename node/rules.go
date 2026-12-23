@@ -134,6 +134,52 @@ func signed(row composition.AttributeRow, fact graph.LensFact, candidate semreg.
 	return candidate, nil
 }
 
+// holds reports whether one of the conditions of a rule holds. decided is false
+// where none holds and the published fact of one does not tell.
+func (f facts) holds(while composition.While) (holds, decided bool) {
+	decided = true
+	for _, condition := range while.Any {
+		found, usable := f.stating(condition.Fact)
+		if len(found) == 0 {
+			continue
+		}
+		candidate, ok := currentCandidate(found)
+		if !ok || !usable {
+			decided = false
+			continue
+		}
+		is, known := isValue(*candidate.Value, condition.Is)
+		if is {
+			return true, true
+		}
+		decided = decided && known
+	}
+	return false, decided
+}
+
+// isValue compares a fact value with that of a condition: a known symbol with its
+// full name, or a quantity with an integer in its unit. known is false for a
+// value that cannot be compared.
+func isValue(value semreg.Value, want any) (is, known bool) {
+	switch want := want.(type) {
+	case string:
+		if value.Kind != semreg.ValueSymbol || value.Symbol == nil || !value.Symbol.Known {
+			return false, false
+		}
+		return symbolName(*value.Symbol) == want, true
+	case int:
+		if value.Kind != semreg.ValueQuantity || value.Quantity == nil {
+			return false, false
+		}
+		number, err := decimal(value.Quantity.Number)
+		if err != nil {
+			return false, false
+		}
+		return number.Cmp(big.NewRat(int64(want), 1)) == 0, true
+	}
+	return false, false
+}
+
 func lastPart(name string) string { return name[strings.LastIndex(name, ".")+1:] }
 
 // offers reports whether a symbol set holds a symbol, by the last part of their

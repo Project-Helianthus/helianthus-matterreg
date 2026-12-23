@@ -159,6 +159,11 @@ besides Descriptor. The parts belong to the one resource.
 | `electrical_sensor_2` | Electrical Sensor `0x0510` | Electrical Power Measurement with DIRC; Electrical Energy Measurement with IMPE, EXPE and CUME; Power Topology with TREE |
 | `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PA |
 
+The `device_energy_management` part is there only while the pack publishes every
+one of `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`,
+`.maximum_power` and `.opt_out`, the two powers with a stated direction. It goes
+when one of them is no longer published and comes back with the number it had.
+
 The sensors and the power sources carry the Common Number tags 1 and 2. Identify,
 Solar Power and Temperature Sensor are not mounted.
 
@@ -167,20 +172,28 @@ Solar Power and Temperature Sensor are not mounted.
 | `BatPercentRemaining` | `storage.state.soc` | null |
 | `BatVoltage`, `BatChargingCurrent` | `equipment.power.battery_voltage`, `.battery_charging_current` | null |
 | `BatTimeRemaining`, `BatTimeToFullCharge`, in seconds | `storage.state.time_remaining`, `.time_to_full` of the pack; where the pack publishes none, `equipment.power.battery_time_remaining`, `.battery_time_to_full` | null |
-| `BatCapacity` | `equipment.power.battery_capacity` | no endpoint |
-| `BatChargeLevel`, `BatReplacementNeeded` | `storage.status.charge_level`, `storage.status.replacement_needed` | no endpoint |
-| `ActiveBatFaults`, `ActiveBatChargeFaults` | `storage.status.faults`, `storage.status.charge_faults` | no endpoint |
+| `BatCapacity` | `equipment.power.battery_capacity` | attribute not served |
+| `BatChargeLevel`, `BatReplacementNeeded` | `storage.status.charge_level`, `storage.status.replacement_needed` | `OK`, false |
+| `ActiveBatFaults` | `storage.status.faults` | one entry `Unspecified` while `storage.status.protection` is active or `storage.status.alarm` is present, else empty |
+| `ActiveBatChargeFaults` | `storage.status.charge_faults` | empty |
 | `BatReplaceability`, `BatChargeState`, `BatFunctionalWhileCharging` | `equipment.power.battery_replaceability`, `.battery_charge_state`, `.battery_functional_while_charging` | `Unspecified`, `Unknown`, true |
 | `ActivePower` of `electrical_sensor_1` | `storage.interface.ac_power` of the one interface of the pack | null |
 | `ActivePower`, `Voltage`, `ActiveCurrent` of `electrical_sensor_2` | `storage.pack.power`, `storage.pack.voltage`, `storage.pack.current` | null |
 | `CumulativeEnergyImported`, `CumulativeEnergyExported` of `electrical_sensor_2` | `storage.energy.charged`, `storage.energy.discharged` | null |
 | `Accuracy` of `electrical_sensor_2` | `storage.accuracy.*` of the pack, by measurement type | the widest range the data model admits |
-| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no endpoint |
+| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no `device_energy_management` part |
 | `PowerAdjustmentCapability` | `energy.esa.adjustment_*`, one entry per adjustment range | null |
 
 The target declares `Voltage`, `ActiveCurrent` and `CumulativeEnergyExported` of
 the alternating current sensor as null. `PowerAdjustRequest` and
 `CancelPowerAdjustRequest` use `energy.operation.adjust_power`.
+
+A published value always comes before a rule, and a published empty set gives an
+empty list. A pack that publishes only its state of charge, voltage, current and
+power has an endpoint. `storage.status.protection` and `storage.status.alarm` are
+read only for the fault list. While one of them is published without a usable
+value and neither gives the entry, the list keeps what it had, and is empty
+where it had nothing.
 
 **Sign.** Charging is positive in Matter. `storage.interface.ac_power`,
 `storage.pack.power` and `storage.pack.current` are positive for charging, with
@@ -189,10 +202,10 @@ and a discharging battery reads negative. A value that its source publishes with
 `quality.reason.direction_unstated` is null, and the report of the bridge names
 it.
 
-**A healthy battery.** A set of symbols in SemReg has at least one symbol, and
-`storage.status.faults` and `storage.status.charge_faults` have none for the
-absence of a fault. A source therefore cannot state that a battery has no fault,
-and a pack without either fact gets no endpoint.
+**Requirement not met.** The Battery Storage device type asks for `BatCapacity`.
+A pack that publishes no rated capacity has the attribute left out, and its
+battery endpoint does not conform. `storage.capacity.full_charge` does not say
+that it is a rating and does not stand in.
 
 **Hypothesis.** The device type names BAT as the only required feature of the
 battery Power Source, but it requires attributes that the data model conforms to

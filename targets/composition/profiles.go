@@ -163,8 +163,27 @@ type Each struct {
 }
 
 // FactSource is the pack, version and subject dimension of the facts of an
-// element.
-type FactSource struct{ PackID, PackVersion, Dimension string }
+// element. Via are the hops from the resource of the profile to their subject,
+// none where it is that resource.
+type FactSource struct {
+	PackID, PackVersion, Dimension string
+	Via                            []Hop
+}
+
+// While is the value a row has where the resource publishes no fact for it and
+// one of the conditions of Any holds. Without one the row has its declared value.
+type While struct {
+	Value any
+	Any   []Condition
+}
+
+// Condition holds where the one usable fact that Fact names is Is: a symbol by
+// its full name, or an integer in the unit of the fact. Fact states the element,
+// the pack, the dimension and the way to the subject, as a row does.
+type Condition struct {
+	Fact AttributeRow
+	Is   any
+}
 
 // Series is a list with one entry for each value of the dimension Each of its
 // row. Index names the member of an entry that holds that value, which is inside
@@ -200,6 +219,10 @@ type Series struct {
 //     refused outside these bounds. Without it only an exact value is encoded.
 //   - Declared: the value that stands in where the resource publishes no fact. A
 //     member of a structure also has it where the fact has no usable value.
+//   - While: the value that comes before Declared under its conditions. A
+//     published fact of the row always comes first. Where a condition cannot be
+//     decided and none holds, the attribute keeps the value served last, and has
+//     the declared one where none was served.
 //   - Via: the row is fed by the one resource at the end of these hops from the
 //     resource of the profile. With none or several, no fact is published.
 //   - Sign: see the type.
@@ -258,6 +281,7 @@ type AttributeRow struct {
 	Zone           string
 	Via            []Hop
 	Sign           *Sign
+	While          *While
 	Features       []FeatureRule
 	Require        uint32
 	ByFeatures     map[uint32]any
@@ -269,6 +293,7 @@ func (r AttributeRow) FromFallback() AttributeRow {
 	r.Element = r.Fallback
 	if source := r.FallbackSource; source != nil {
 		r.PackID, r.PackVersion, r.Dimension = source.PackID, source.PackVersion, source.Dimension
+		r.Via, r.Own = source.Via, len(source.Via) == 0
 	}
 	return r
 }
@@ -289,7 +314,8 @@ func (r AttributeRow) ReportName() string {
 // PartSpec is one composed part and the rows that belong to it.
 //
 // An Optional part is there only while the resource itself publishes a fact of
-// one of its rows. A part with Each is there once for every such resource that
+// one of its rows. A Complete part is there only while every one of its mandatory
+// rows has a value. A part with Each is there once for every such resource that
 // publishes one, whose own facts then feed its rows. It has no parts of its own.
 type PartSpec struct {
 	Role         string
@@ -297,6 +323,7 @@ type PartSpec struct {
 	Revision     uint32
 	Count        int
 	Optional     bool
+	Complete     bool
 	Each         *Each
 	Children     []PartSpec
 	Attributes   []AttributeRow
@@ -514,7 +541,17 @@ func cloneAttributes(rows []AttributeRow) []AttributeRow {
 		out[i].Symbols = maps.Clone(rows[i].Symbols)
 		out[i].ByFeatures = maps.Clone(rows[i].ByFeatures)
 		out[i].Qualifiers = slices.Clone(rows[i].Qualifiers)
-		out[i].FallbackSource = clonePointer(rows[i].FallbackSource)
+		if source := clonePointer(rows[i].FallbackSource); source != nil {
+			source.Via = slices.Clone(source.Via)
+			out[i].FallbackSource = source
+		}
+		if while := rows[i].While; while != nil {
+			conditions := slices.Clone(while.Any)
+			for j := range conditions {
+				conditions[j].Fact = cloneAttributes([]AttributeRow{conditions[j].Fact})[0]
+			}
+			out[i].While = &While{Value: cloneValue(while.Value), Any: conditions}
+		}
 		out[i].Series = clonePointer(rows[i].Series)
 		out[i].Round = clonePointer(rows[i].Round)
 		out[i].Limit = clonePointer(rows[i].Limit)

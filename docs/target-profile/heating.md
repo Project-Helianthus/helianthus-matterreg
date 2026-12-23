@@ -258,13 +258,17 @@ Electrical Sensor device types are not mounted.
 
 | Attribute | Element | Without a fact |
 | --- | --- | --- |
-| `HeaterTypes`, `HeatDemand`, `BoostState` | `thermal.dhw.heater_types`, `thermal.dhw.heat_demand`, `thermal.dhw.boost_state` | no endpoint |
+| `HeaterTypes`, `HeatDemand`, `BoostState` | `thermal.dhw.heater_types`, `thermal.dhw.heat_demand`, `thermal.dhw.boost_state` | `Other`, no bit set, `Inactive` |
 | `SupportedModes` | `thermal.mode.dhw_supported`, at least two entries | no endpoint |
 | `CurrentMode` | `thermal.mode.dhw`, one of the supported modes | no endpoint |
 | `LocalTemperature` | `thermal.measurement.dhw_temperature` | null |
 | `OccupiedHeatingSetpoint` | `thermal.setpoint.dhw_temperature_setpoint` | no endpoint |
 | `AbsMinHeatSetpointLimit`, `AbsMaxHeatSetpointLimit` | `thermal.dhw.setpoint_temperature_minimum`, `thermal.dhw.setpoint_temperature_maximum` of the setpoint record whose value is the setpoint | -50 and 150 degree Celsius |
 | `SystemMode` | `thermal.mode.dhw`: `off` is Off, every other mode is Heat | no endpoint |
+
+A circuit that publishes no heat source, no demand and no boost has an endpoint.
+A published value always comes before these three rules, and a published empty set
+gives a value with no bit set.
 
 | Write or command | Operation |
 | --- | --- |
@@ -277,9 +281,13 @@ Electrical Sensor device types are not mounted.
 
 `resource.heat_generator` composes as Heat Pump `0x0309` (revision 1). The profile
 is `targets/clusters/heatpump/`. The data model has no device type for a boiler
-and no element tells a boiler from a heat pump, so every heat generator that has
-the values below composes as Heat Pump. The root has no cluster besides
-Descriptor. The three parts belong to the one resource.
+and no element tells a boiler from a heat pump, so every heat generator composes
+as Heat Pump. The root has no cluster besides Descriptor. The parts belong to the
+one resource. The `device_energy_management` part is there only while the
+generator publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
+`.minimum_power`, `.maximum_power` and `.opt_out`, the two powers with a stated
+direction. It goes when one of them is no longer published and comes back with
+the number it had.
 
 | Placement | Device type | Mounted clusters and features |
 | --- | --- | --- |
@@ -291,7 +299,7 @@ Descriptor. The three parts belong to the one resource.
 | --- | --- | --- |
 | `ActivePower` | `thermal.measurement.electrical_power` | null |
 | `PeriodicEnergyImported` | `thermal.energy.electrical_consumed` of the current day | null |
-| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no endpoint |
+| `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no `device_energy_management` part |
 | `PowerAdjustmentCapability` | `energy.esa.adjustment_*`, one entry per adjustment range | null |
 
 The Power Source values, the accuracy entries, and `Voltage` and `ActiveCurrent`
@@ -313,7 +321,12 @@ the opt-out state does not permit, is refused with `CONSTRAINT_ERROR`.
 resource. It names no resource kind for it and no relation from a heat generator
 to another energy subject. The profile therefore reads these values only where the
 subject is the heat generator itself. A generator whose energy values have another
-subject gets no endpoint.
+subject has no `device_energy_management` part.
+
+**Requirement not met.** The device type requires a Device Energy Management
+part. A heat pump that does not publish every `energy.esa.*` value named above has
+none and does not conform. As for every resource, a generator that publishes no
+value of the profile gets no endpoint.
 
 ### Both kinds
 

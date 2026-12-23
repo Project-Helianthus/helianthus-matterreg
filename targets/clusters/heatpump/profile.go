@@ -218,7 +218,8 @@ func deviceEnergyRows() []composition.AttributeRow {
 		energyFact(0x0001, "energy.esa.can_generate", "boolean"),
 		// Paused has a value of its own only with the feature Pausable.
 		symbol(0x0002, "energy.esa.state", map[string]uint64{"offline": 0, "online": 1, "paused": 1, "fault": 2, "power_adjust_active": 3}),
-		power(0x0003, "energy.esa.minimum_power"), power(0x0004, "energy.esa.maximum_power"),
+		deviceenergymanagement.Imported(power(0x0003, "energy.esa.minimum_power")),
+		deviceenergymanagement.Imported(power(0x0004, "energy.esa.maximum_power")),
 		composition.AttributeRow{AttributeID: attrPowerAdjustment, Origin: composition.OriginFields, Absent: composition.AbsentNull},
 		entry("MinPower", power(attrPowerAdjustment, adjustment+"minimum_power")), entry("MaxPower", power(attrPowerAdjustment, adjustment+"maximum_power")),
 		entry("MinDuration", duration(adjustment+"minimum_duration")), entry("MaxDuration", duration(adjustment+"maximum_duration")),
@@ -254,8 +255,9 @@ func Parts() []composition.PartSpec {
 	return []composition.PartSpec{
 		{Role: RolePowerSource, DeviceTypeID: PowerSourceDeviceTypeID, Revision: PowerSourceRevision, Count: 1,
 			Attributes: sourceRows, Servers: partrows.Servers(powerSource().Table)},
+		// The energy part is there only while the generator publishes all its values.
 		{Role: RoleDeviceEnergyMgmt, DeviceTypeID: DeviceEnergyMgmtDeviceTypeID, Revision: DeviceEnergyMgmtRevision, Count: 1,
-			Attributes: energyRows, Servers: partrows.Servers(deviceEnergy().Table)},
+			Complete: true, Attributes: energyRows, Servers: partrows.Servers(deviceEnergy().Table)},
 		{Role: RoleElectricalSensor, DeviceTypeID: ElectricalSensorDeviceTypeID, Revision: ElectricalSensorRevision, Count: 1,
 			Attributes: sensorRows, Servers: partrows.Servers(electricalPower().Table, electricalEnergy().Table, powerTopology().Table)},
 	}

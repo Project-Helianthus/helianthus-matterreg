@@ -25,6 +25,13 @@ const (
 	attrForecast        uint32 = 0x0006
 )
 
+// Imported gives a power of an energy subject its sign rule: positive is power
+// the device takes. A power whose source states no direction has no value.
+func Imported(row composition.AttributeRow) composition.AttributeRow {
+	row.Sign = &composition.Sign{Import: []string{"infrastructure.relation.feeder_circuit"}}
+	return row
+}
+
 // Rows returns the rows of a device whose power can be adjusted. With forecast
 // the device type asks for a forecast too, which is null because no fact states
 // one.
@@ -50,7 +57,7 @@ func Rows(part string, forecast bool) []composition.AttributeRow {
 		itself.Fact(0x0001, "energy.esa.can_generate", "boolean"),
 		// Paused has a value of its own only with the feature Pausable.
 		itself.Coded(0x0002, "energy.esa.state", map[string]uint64{"offline": 0, "online": 1, "paused": 1, "fault": 2, "power_adjust_active": 3}),
-		power(0x0003, "energy.esa.minimum_power"), power(0x0004, "energy.esa.maximum_power"),
+		Imported(power(0x0003, "energy.esa.minimum_power")), Imported(power(0x0004, "energy.esa.maximum_power")),
 		{AttributeID: attrPowerAdjustment, Origin: composition.OriginFields, Absent: composition.AbsentNull},
 		entry("MinPower", power(attrPowerAdjustment, adjustment+"minimum_power")), entry("MaxPower", power(attrPowerAdjustment, adjustment+"maximum_power")),
 		entry("MinDuration", duration(adjustment+"minimum_duration")), entry("MaxDuration", duration(adjustment+"maximum_duration")),

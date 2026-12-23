@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- A controller lists a battery, a charger, a heat pump and a hot water circuit
+  that do not report each value that Matter asks for. A battery without a fault
+  list has an empty one, or one `Unspecified` entry while its protection is active
+  or it has an alarm. A charger and a hot water circuit have the values of the
+  target's rules where they publish none. A battery without a rated capacity has
+  no `BatCapacity`. A published value always comes first. The Device Energy
+  Management part of a battery, a charger and a heat pump is there only while the
+  device publishes all its values, the two powers with a direction, so such a heat
+  generator, which had no endpoint without them, now has one. The accepted target
+  and the SemReg pin move to the revisions with these rules and with empty sets.
+  `composition.AttributeRow` gains `While`, `composition.FactSource` gains `Via`
+  and `composition.PartSpec` gains `Complete`.
+
 - The README and the SDK page describe the present bridge: its device types,
   what a controller changes, commissioning, the pinned lock and the arm64 and
   armv7 builds. The Go packages `feedv1`, `libraryhost` and `projection` of the
