@@ -142,7 +142,7 @@ func Rows() []composition.AttributeRow {
 	return append(rows, energyevsemode.Rows("")...)
 }
 
-// Commands returns the commands and the write that have a SemReg operation.
+// Commands returns the commands and the writes that have a SemReg operation.
 func Commands() []composition.CommandRow {
 	return append(energyevse.Commands(""), deviceenergymanagement.Commands(RoleDeviceEnergyMgmt)...)
 }

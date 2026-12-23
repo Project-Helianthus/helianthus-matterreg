@@ -143,14 +143,14 @@ resource.battery_pack
   002F/001F Power Source.EndpointList = endpoints
   002F/000B Power Source.BatVoltage < helianthus.pack.equipment@1.0.0 equipment.power.battery_voltage [equipment.dimension.unit] volt_to_millivolt own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
   002F/000C Power Source.BatPercentRemaining < helianthus.pack.storage@1.1.0 storage.state.soc [storage.dimension.pack] ratio_to_half_percent own=true absent="null" round={"Minimum":0,"Maximum":200}
-  002F/000D Power Source.BatTimeRemaining < helianthus.pack.equipment@1.0.0 equipment.power.battery_time_remaining [equipment.dimension.unit] second own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
+  002F/000D Power Source.BatTimeRemaining < helianthus.pack.storage@1.1.0 storage.state.time_remaining [storage.dimension.pack] second own=true absent="null" round={"Minimum":0,"Maximum":4294967294} fallback="equipment.power.battery_time_remaining" fallback_source={"PackID":"helianthus.pack.equipment","PackVersion":"1.0.0","Dimension":"equipment.dimension.unit"}
   002F/000E Power Source.BatChargeLevel < helianthus.pack.storage@1.1.0 storage.status.charge_level [storage.dimension.pack] symbol_to_enum own=true symbols={"storage.status.charge_level.critical":2,"storage.status.charge_level.ok":0,"storage.status.charge_level.warning":1}
   002F/000F Power Source.BatReplacementNeeded < helianthus.pack.storage@1.1.0 storage.status.replacement_needed [storage.dimension.pack] boolean own=true
   002F/0010 Power Source.BatReplaceability < helianthus.pack.equipment@1.0.0 equipment.power.battery_replaceability [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.battery_replaceability.factory_replaceable":3,"equipment.power.battery_replaceability.not_replaceable":1,"equipment.power.battery_replaceability.unspecified":0,"equipment.power.battery_replaceability.user_replaceable":2}
   002F/0012 Power Source.ActiveBatFaults < helianthus.pack.storage@1.1.0 storage.status.faults [storage.dimension.pack] symbols_to_entries own=true entries=[{"Symbols":["storage.status.faults.unspecified"],"Value":0},{"Symbols":["storage.status.faults.over_temperature"],"Value":1},{"Symbols":["storage.status.faults.under_temperature"],"Value":2}]
   002F/0018 Power Source.BatCapacity < helianthus.pack.equipment@1.0.0 equipment.power.battery_capacity [equipment.dimension.unit] ampere_hour_to_milliampere_hour own=true round={"Minimum":0,"Maximum":4294967295}
   002F/001A Power Source.BatChargeState < helianthus.pack.equipment@1.0.0 equipment.power.battery_charge_state [equipment.dimension.unit] symbol_to_enum else 0 own=true symbols={"equipment.power.battery_charge_state.charging":1,"equipment.power.battery_charge_state.full":2,"equipment.power.battery_charge_state.not_charging":3,"equipment.power.battery_charge_state.unknown":0}
-  002F/001B Power Source.BatTimeToFullCharge < helianthus.pack.equipment@1.0.0 equipment.power.battery_time_to_full [equipment.dimension.unit] second own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
+  002F/001B Power Source.BatTimeToFullCharge < helianthus.pack.storage@1.1.0 storage.state.time_to_full [storage.dimension.pack] second own=true absent="null" round={"Minimum":0,"Maximum":4294967294} fallback="equipment.power.battery_time_to_full" fallback_source={"PackID":"helianthus.pack.equipment","PackVersion":"1.0.0","Dimension":"equipment.dimension.unit"}
   002F/001C Power Source.BatFunctionalWhileCharging < helianthus.pack.equipment@1.0.0 equipment.power.battery_functional_while_charging [equipment.dimension.unit] boolean else true own=true
   002F/001D Power Source.BatChargingCurrent < helianthus.pack.equipment@1.0.0 equipment.power.battery_charging_current [equipment.dimension.unit] ampere_to_milliampere own=true absent="null" round={"Minimum":0,"Maximum":4294967294}
   002F/001E Power Source.ActiveBatChargeFaults < helianthus.pack.storage@1.1.0 storage.status.charge_faults [storage.dimension.pack] symbols_to_entries own=true entries=[{"Symbols":["storage.status.charge_faults.unspecified"],"Value":0},{"Symbols":["storage.status.charge_faults.ambient_too_hot"],"Value":1},{"Symbols":["storage.status.charge_faults.ambient_too_cold"],"Value":2},{"Symbols":["storage.status.charge_faults.battery_too_hot"],"Value":3},{"Symbols":["storage.status.charge_faults.battery_too_cold"],"Value":4},{"Symbols":["storage.status.charge_faults.battery_absent"],"Value":5},{"Symbols":["storage.status.charge_faults.battery_over_voltage"],"Value":6},{"Symbols":["storage.status.charge_faults.battery_under_voltage"],"Value":7},{"Symbols":["storage.status.charge_faults.charger_over_voltage"],"Value":8},{"Symbols":["storage.status.charge_faults.charger_under_voltage"],"Value":9},{"Symbols":["storage.status.charge_faults.safety_timeout"],"Value":10}]
@@ -252,8 +252,8 @@ resource.battery_pack
   0098/0005 Device Energy Management.PowerAdjustmentCapability.PowerAdjustCapability[].MaxDuration < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_maximum_duration [energy.dimension.subject] second own=true round={"Minimum":0,"Maximum":4294967295} each="energy.dimension.adjustment_range" maximum=8
   0098/0005 Device Energy Management.PowerAdjustmentCapability.Cause < helianthus.pack.energy_management@1.0.0 energy.esa.adjustment_cause [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.adjustment_cause.grid_optimization":2,"energy.esa.adjustment_cause.local_optimization":1,"energy.esa.adjustment_cause.no_adjustment":0}
   0098/0007 Device Energy Management.OptOutState < helianthus.pack.energy_management@1.0.0 energy.esa.opt_out [energy.dimension.subject] symbol_to_enum own=true symbols={"energy.esa.opt_out.grid_opt_out":2,"energy.esa.opt_out.local_opt_out":1,"energy.esa.opt_out.no_opt_out":0,"energy.esa.opt_out.opt_out":3}
- command "device_energy_management" 0098/0000 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment 
- command "device_energy_management" 0098/0001 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment_end 
+ command "device_energy_management" 0098/0000 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment
+ command "device_energy_management" 0098/0001 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment_end
 resource.evse
   001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x050C","revision":2}]
   001D/0001 Descriptor.ServerList = declared ["0x001D","0x0099","0x009D"]
@@ -276,6 +276,7 @@ resource.evse
   0099/0024 Energy EVSE.NextChargeTargetTime < helianthus.pack.evse@1.0.0 evse.target.next_target_time [evse.dimension.evse] time_to_epoch_second own=true absent="null"
   0099/0025 Energy EVSE.NextChargeRequiredEnergy < helianthus.pack.evse@1.0.0 evse.target.next_required_energy [evse.dimension.evse] joule_to_milliwatt_hour own=true absent="null" round={"Minimum":0,"Maximum":9223372036854775807}
   0099/0026 Energy EVSE.NextChargeTargetSoC < helianthus.pack.evse@1.0.0 evse.target.next_state_of_charge [evse.dimension.evse] ratio_to_percent own=true absent="null" round={"Minimum":0,"Maximum":100}
+  0099/0027 Energy EVSE.ApproximateEvEfficiency < helianthus.pack.evse@1.0.0 evse.vehicle.approximate_efficiency [evse.dimension.evse] metre_per_joule_to_metre_per_kilowatt_hour own=true absent="null" round={"Minimum":0,"Maximum":65534}
   0099/0040 Energy EVSE.SessionId = declared null
   0099/0041 Energy EVSE.SessionDuration < helianthus.pack.evse@1.0.0 evse.session.duration [evse.dimension.session] second absent="null" round={"Minimum":0,"Maximum":4294967295} via="evse.relation.evse_connector \u003e evse.relation.connector_session"
   0099/0042 Energy EVSE.SessionEnergyCharged < helianthus.pack.evse@1.0.0 evse.energy.session [evse.dimension.session] joule_to_milliwatt_hour absent="null" round={"Minimum":0,"Maximum":9223372036854775807} via="evse.relation.evse_connector \u003e evse.relation.connector_session"
@@ -404,9 +405,10 @@ resource.evse
   0098/0006 Device Energy Management.Forecast = declared null
  command "" 0099/0001 evse.operation.set_supply evse.capability.set_supply evse.status.supply fixed_symbol disabled
  command "" 0099/0002 evse.operation.set_supply evse.capability.set_supply evse.status.supply enable_charging charging_enabled
- command "" 0099/0009 evse.operation.set_user_maximum_charge_current evse.capability.set_user_maximum_charge_current evse.limit.user_maximum_charge_current charge_current 
- command "device_energy_management" 0098/0000 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment 
- command "device_energy_management" 0098/0001 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment_end 
+ command "" 0099/0009 evse.operation.set_user_maximum_charge_current evse.capability.set_user_maximum_charge_current evse.limit.user_maximum_charge_current charge_current
+ command "" 0099/0027 evse.operation.set_vehicle_efficiency evse.capability.set_vehicle_efficiency evse.vehicle.approximate_efficiency metre_per_kilowatt_hour_to_metre_per_joule
+ command "device_energy_management" 0098/0000 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment
+ command "device_energy_management" 0098/0001 energy.operation.adjust_power energy.capability.adjust_power energy.esa.requested_power power_adjustment_end
 resource.grid_connection
   001D/0000 Descriptor.DeviceTypeList = declared [{"device_type":"0x0510","revision":1}]
   001D/0001 Descriptor.ServerList = declared ["0x001D","0x0090","0x0091","0x009C"]
@@ -461,7 +463,7 @@ resource.grid_connection
   001D/0003 Descriptor.PartsList = declared []
   001D/FFFC Descriptor.FeatureMap = declared 0
   001D/FFFD Descriptor.ClusterRevision = declared 3
-  0090/FFFC Electrical Power Measurement.FeatureMap = declared 2
+  0090/FFFC Electrical Power Measurement.FeatureMap = features 2 features=[{"Mask":8,"Elements":["infrastructure.ac.harmonic_current"],"Values":null,"And":null,"At":15},{"Mask":16,"Elements":["infrastructure.ac.harmonic_phase"],"Values":null,"And":null,"At":16}] require=2
   0090/FFFD Electrical Power Measurement.ClusterRevision = declared 3
   0090/0000 Electrical Power Measurement.PowerMode = declared 2
   0090/0001 Electrical Power Measurement.NumberOfMeasurementTypes = declared 3
@@ -490,6 +492,8 @@ resource.grid_connection
   0090/0008 Electrical Power Measurement.ActivePower < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.active_power [infrastructure.dimension.phase] watt_to_milliwatt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} sign={"Import":["infrastructure.relation.grid_connection_feeder"],"Export":null}
   0090/0004 Electrical Power Measurement.Voltage < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.voltage [infrastructure.dimension.phase] volt_to_millivolt own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
   0090/0005 Electrical Power Measurement.ActiveCurrent < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.current [infrastructure.dimension.phase] ampere_to_milliampere own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904}
+  0090/000F Electrical Power Measurement.HarmonicCurrents < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.harmonic_current [infrastructure.dimension.phase] ampere_to_milliampere own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} each="infrastructure.dimension.harmonic_order" maximum=25 series={"Index":"Order","Value":"Measurement","Minimum":1,"Maximum":255} with_feature=8
+  0090/0010 Electrical Power Measurement.HarmonicPhases < helianthus.pack.infrastructure@1.0.0 infrastructure.ac.harmonic_phase [infrastructure.dimension.phase] radian_to_millidegree own=true absent="null" round={"Minimum":-4611686018427387904,"Maximum":4611686018427387904} each="infrastructure.dimension.harmonic_order" maximum=25 series={"Index":"Order","Value":"Measurement","Minimum":1,"Maximum":255} with_feature=16
   009C/FFFC Power Topology.FeatureMap = declared 2
   009C/FFFD Power Topology.ClusterRevision = declared 1
   001D/0004 Descriptor.TagList = ordinal 7

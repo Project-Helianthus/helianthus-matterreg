@@ -234,6 +234,7 @@ Temperature Measurement are not mounted.
 | `MinimumChargeCurrent`, `MaximumChargeCurrent` | `evse.limit.minimum_charge_current`, `evse.limit.allocated_current` of the one connector | no endpoint |
 | `UserMaximumChargeCurrent` | `evse.limit.user_maximum_charge_current` | not served |
 | `NextChargeStartTime`, `NextChargeTargetTime`, `NextChargeRequiredEnergy`, `NextChargeTargetSoC` | `evse.target.next_start`, `.next_target_time`, `.next_required_energy`, `.next_state_of_charge` | null |
+| `ApproximateEVEfficiency` | `evse.vehicle.approximate_efficiency`, from metres for each joule to kilometres for each kilowatt-hour, times 1000 (factor 3600000) | null |
 | `SessionDuration`, `SessionEnergyCharged` | `evse.session.duration`, `evse.energy.session` of the one session | null |
 | `ActivePower`, `Frequency` of `electrical_sensor` | `evse.ac.total_active_power`, `evse.ac.frequency` | null |
 | `CumulativeEnergyImported` of `electrical_sensor` | `evse.energy.lifetime` of the one meter | null |
@@ -250,6 +251,7 @@ refuses the other one and a request for the current one succeeds.
 | `EnableCharging` | `evse.operation.set_supply` with `charging_enabled`, the end time, and the minimum and maximum charge current of the request |
 | `Disable` | `evse.operation.set_supply` with `disabled` |
 | `UserMaximumChargeCurrent` | `evse.operation.set_user_maximum_charge_current` |
+| `ApproximateEVEfficiency` | `evse.operation.set_vehicle_efficiency` |
 | `PowerAdjustRequest`, `CancelPowerAdjustRequest` | `energy.operation.adjust_power` |
 
 A command succeeds when SemReg reports the value read back, and the attributes
@@ -263,6 +265,14 @@ sign reference `evse.relation.connector_supply`, so `ActivePower` of the charger
 and of each phase keeps its sign. A value that its source publishes with
 `quality.reason.direction_unstated` is null, and the report of the bridge names
 it.
+
+**Vehicle efficiency.** The value read is rounded to the nearest step, and one
+above 65534 is null and named in the report. A written value is sent in metres
+for each joule with seven decimal places, the fewest with which every value of
+the attribute reads back as written; it is exact where the value is a multiple of
+9. The attribute is nullable, and the operation takes a quantity: a write of null
+succeeds without an operation where null is served, and fails where a value is
+served.
 
 **Exact current.** The target takes `evse.ac.current` in milliampere without
 rounding. A finer value is refused and named in the report.

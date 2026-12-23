@@ -63,6 +63,9 @@ const (
 	// InverseSystemMode is the symbol each side of a zone takes for a
 	// SystemMode, for the sides it turns on or off.
 	InverseSystemMode = "system_mode"
+	// InverseVehicleEfficiency is an efficiency in metres for each kilowatt-hour.
+	// Null has no operation and is taken only where the endpoint shows null.
+	InverseVehicleEfficiency = "metre_per_kilowatt_hour_to_metre_per_joule"
 )
 
 // Attributes the checks of a command read.
@@ -167,10 +170,11 @@ type inverse struct {
 }
 
 var (
-	centiCelsius = inverse{unit: "unit.kelvin", exponent: -2, offset: 27315}
-	milliampere  = inverse{unit: "unit.ampere", exponent: -3}
-	milliwatt    = inverse{unit: "unit.watt", exponent: -3}
-	seconds      = inverse{unit: "unit.second"}
+	centiCelsius  = inverse{unit: "unit.kelvin", exponent: -2, offset: 27315}
+	milliampere   = inverse{unit: "unit.ampere", exponent: -3}
+	milliwatt     = inverse{unit: "unit.watt", exponent: -3}
+	seconds       = inverse{unit: "unit.second"}
+	metrePerJoule = inverse{unit: "unit.metre_per_joule", exponent: -7}
 )
 
 var rules = map[string]rule{
@@ -192,6 +196,7 @@ var rules = map[string]rule{
 	InverseMinimumCoolingLimit:  {observed: true, arguments: userLimit(attrAbsMinCool, attrMaxCool, attrAbsMaxCool)},
 	InverseMaximumCoolingLimit:  {observed: true, arguments: userLimit(attrAbsMaxCool, attrMinCool, attrAbsMinCool)},
 	InverseSystemMode:           {observed: true, steps: systemMode},
+	InverseVehicleEfficiency:    {observed: true, steps: vehicleEfficiency},
 }
 
 // field is the argument of a Matter value: a decimal number without trailing
@@ -696,6 +701,26 @@ func endPower(a ask) ([]semreg.TypedField, error) {
 	return sorted([]semreg.TypedField{
 		{ID: semreg.DefinitionID(a.argument), Value: power}, seconds.field(fieldRequestedDuration, 0),
 	}), nil
+}
+
+// vehicleEfficiency is the write of an efficiency, whose row names the attribute.
+// A metre for each kilowatt-hour is 1/3600000 m/J, which few decimals state
+// exactly. The argument has seven decimal places, the fewest with which every
+// value of the attribute reads back as written.
+func vehicleEfficiency(a ask) ([]step, error) {
+	if a.value == nil {
+		if _, shown := a.seen.Value(a.row.PartKey, a.row.ClusterID, a.row.ElementID); shown {
+			return nil, fmt.Errorf("%w: no operation makes the efficiency unknown", ErrRefused)
+		}
+		return nil, nil
+	}
+	matter, err := integerOf(a.value)
+	if err != nil {
+		return nil, fmt.Errorf("command: %w", err)
+	}
+	// matter * 10^7 / 3600000 is matter * 25 / 9, which is never halfway.
+	argument := metrePerJoule.field(a.row.Argument, (matter*25+4)/9)
+	return []step{{row: a.row, arguments: []semreg.TypedField{argument}}}, nil
 }
 
 func integerOf(v any) (int64, error) {

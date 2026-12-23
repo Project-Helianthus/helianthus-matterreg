@@ -581,9 +581,7 @@ func names(profile composition.Profile, key semreg.FactKey) bool {
 		if len(row.Via) > 0 {
 			return
 		}
-		fallback := row
-		fallback.Element = row.Fallback
-		found = found || (!row.Own && (rowKey(row, key) || rowKey(fallback, key)))
+		found = found || (!row.Own && (rowKey(row, key) || rowKey(row.FromFallback(), key)))
 	})
 	return found
 }

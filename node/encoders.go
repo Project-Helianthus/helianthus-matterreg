@@ -44,6 +44,8 @@ const (
 	encoderCount                 = "count"
 	encoderText                  = "text"
 	encoderEpochSecond           = "time_to_epoch_second"
+	encoderRadianToMillidegree   = "radian_to_millidegree"
+	encoderMetrePerJoule         = "metre_per_joule_to_metre_per_kilowatt_hour"
 )
 
 // Named reasons for a fact value that is not encoded. A value is rounded only
@@ -72,9 +74,17 @@ func scale(unit semreg.DefinitionID, numerator, denominator int64) quantityEncod
 	return quantityEncoder{unit: unit, factor: big.NewRat(numerator, denominator), offset: new(big.Rat)}
 }
 
+// millidegreesPerRadian is 180000 divided by pi, with pi to 50 decimal places.
+// No radian value is a whole number of millidegrees, so a row of an angle states
+// the bounds of its rounding.
+var millidegreesPerRadian = func() *big.Rat {
+	pi, _ := new(big.Rat).SetString("3.14159265358979323846264338327950288419716939937510")
+	return new(big.Rat).Quo(big.NewRat(180000, 1), pi)
+}()
+
 // quantityEncoders holds the scaling of each quantity encoder. A milliwatt-hour
-// is 3.6 J. Flow is ten times the cubic metres per hour and pressure ten times
-// the kilopascals.
+// is 3.6 J and a kilowatt-hour 3600000 J. Flow is ten times the cubic metres per
+// hour and pressure ten times the kilopascals.
 var quantityEncoders = map[string]quantityEncoder{
 	encoderWattToMilliwatt:       scale("unit.watt", 1000, 1),
 	encoderVoltToMillivolt:       scale("unit.volt", 1000, 1),
@@ -93,6 +103,9 @@ var quantityEncoders = map[string]quantityEncoder{
 	encoderHertzToMillihertz:     scale("unit.hertz", 1000, 1),
 	encoderAmpereHour:            scale("unit.ampere_hour", 1000, 1),
 	encoderCount:                 scale("unit.one", 1, 1),
+	encoderRadianToMillidegree:   {unit: "unit.radian", factor: millidegreesPerRadian, offset: new(big.Rat)},
+	// Metres for each kilowatt-hour are kilometres for each one, times 1000.
+	encoderMetrePerJoule: scale("unit.metre_per_joule", 3600000, 1),
 }
 
 // encode converts the value of a SemReg fact to the integer, boolean or list the

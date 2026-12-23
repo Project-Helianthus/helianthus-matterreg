@@ -56,6 +56,10 @@ func ConnectionParts() []composition.PartSpec {
 			epm.Signed(epm.PowerOf(phase, "infrastructure.ac.active_power"), entering),
 			epm.VoltageOf(phase, "infrastructure.ac.voltage"), epm.CurrentOf(phase, "infrastructure.ac.current"),
 		},
+		Harmonics: epm.Harmonics{
+			Of: phase, Order: "infrastructure.dimension.harmonic_order",
+			Current: "infrastructure.ac.harmonic_current", Phase: "infrastructure.ac.harmonic_phase",
+		},
 	}.Rows(RolePhase)
 	rows = append(rows, powertopology.TreeRows(RolePhase)...)
 	part := partrows.Part(RolePhase, DeviceTypeID, uint32(DeviceTypeRevision), 0, append(rows, partrows.Ordinal(RolePhase)),
