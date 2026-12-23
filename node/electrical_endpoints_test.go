@@ -1113,29 +1113,6 @@ func TestTheRelatedResourceMustBeTheOnlyOne(t *testing.T) {
 	}
 }
 
-// TestADeviceWithoutAValueTheTargetRequiresIsWithheld takes one required fact of
-// each kind away. Mutation caught: a declared value in place of a state, a fault
-// list, a capacity or a limit that no source states.
-func TestADeviceWithoutAValueTheTargetRequiresIsWithheld(t *testing.T) {
-	s := startStation(t, fourDevices)
-	for id, element := range map[string]string{packID: "equipment.power.battery_capacity", chargerID: "evse.status.supply"} {
-		var before *semreg.Value
-		s.change(func(p *plant) {
-			for _, fact := range p.facts {
-				if string(fact.key.FactID) == element {
-					before = fact.value
-				}
-			}
-			p.set(id, element, nil)
-		})
-		if !slices.ContainsFunc(s.bridge.Report().Refused, func(r node.Refusal) bool { return r.ResourceID == id && len(r.Missing) == 1 }) {
-			t.Errorf("%s without %s: %+v", id, element, s.bridge.Report().Refused)
-		}
-		s.change(func(p *plant) { p.set(id, element, before) })
-		s.endpoint(id)
-	}
-}
-
 // TestThePowerOfAPackIsAdjusted sends the command of the energy management part.
 func TestThePowerOfAPackIsAdjusted(t *testing.T) {
 	s := startStation(t, func(p *plant) { p.pack(packID) })

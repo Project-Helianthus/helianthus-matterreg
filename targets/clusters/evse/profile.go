@@ -118,12 +118,14 @@ func Parts() []composition.PartSpec {
 	// The sensors carry a number each where the charger has more than one.
 	whole := partrows.Part(RoleElectricalSensor, ElectricalSensorDeviceTypeID, ElectricalSensorRevision, 0,
 		append(sensor(), partrows.Ordinal(RoleElectricalSensor)), epm.Table(), electricalenergymeasurement.Table(), powertopology.Table())
+	// The energy part is there only while the charger publishes all its values.
+	energy := partrows.Part(RoleDeviceEnergyMgmt, DeviceEnergyMgmtDeviceTypeID, DeviceEnergyMgmtRevision, 0,
+		deviceenergymanagement.Rows(RoleDeviceEnergyMgmt, true), deviceenergymanagement.Table())
+	energy.Complete = true
 	return []composition.PartSpec{
 		partrows.Part(RolePowerSource, PowerSourceDeviceTypeID, PowerSourceRevision, 0,
 			powersource.WiredRows(RolePowerSource, true, "Mains"), powersource.Table()),
-		whole, phases(),
-		partrows.Part(RoleDeviceEnergyMgmt, DeviceEnergyMgmtDeviceTypeID, DeviceEnergyMgmtRevision, 0,
-			deviceenergymanagement.Rows(RoleDeviceEnergyMgmt, true), deviceenergymanagement.Table()),
+		whole, phases(), energy,
 	}
 }
 

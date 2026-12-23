@@ -284,6 +284,7 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 		resource := Resource{
 			ID: id, Kind: site.kinds[id], Depth: reached.Depth, Contained: addMissing(members[id], slices.Sorted(maps.Keys(e.used))...),
 			RelationKeys: addMissing(relationsBy[id], e.relations...), Values: map[Selector]Value{}, Absent: map[Selector]struct{}{},
+			conditional: map[Selector]*Value{},
 		}
 		if reached.Resource.Anchor.Class == semreg.AnchorComponent {
 			resource.Class = ClassComponent
@@ -428,7 +429,7 @@ func hopsKey(hops []composition.Hop) string { return fmt.Sprint(hops) }
 
 func (s *site) expand(id string, profile composition.Profile) expansion {
 	e := expansion{profile: profile, via: map[string][]graph.LensFact{}, parts: map[string][]graph.LensFact{}, used: map[string]map[string]bool{}}
-	eachFact(profile, func(_ string, row composition.AttributeRow) {
+	related := func(row composition.AttributeRow) {
 		if len(row.Via) == 0 {
 			return
 		}
@@ -438,6 +439,14 @@ func (s *site) expand(id string, profile composition.Profile) expansion {
 		}
 		e.via[hopsKey(row.Via)] = s.bySubject[ends[0].id]
 		e.use(ends[0].id, append(path, ends[0].key), matching(row, s.bySubject[ends[0].id]))
+	}
+	eachFact(profile, func(_ string, row composition.AttributeRow) {
+		related(row)
+		if row.While != nil {
+			for _, condition := range row.While.Any {
+				related(condition.Fact)
+			}
+		}
 	})
 	var repeat func([]composition.PartSpec) []composition.PartSpec
 	repeat = func(parts []composition.PartSpec) []composition.PartSpec {
@@ -621,6 +630,7 @@ func (f facts) collect(resource *Resource, profile composition.Profile) {
 func (f facts) collectRow(resource *Resource, role string, row composition.AttributeRow) {
 	selector := selectorOf(role, row)
 	row = f.source(row)
+	f.collectCondition(resource, selector, row)
 	found, usable := f.stating(row)
 	if row.Record != nil {
 		found = f.recordFacts(row, resource.Values, role)
@@ -637,6 +647,11 @@ func (f facts) collectRow(resource *Resource, role string, row composition.Attri
 		return
 	}
 	candidate, err := signed(row, found[0], candidate)
+	// A power that cannot be null is not published without its direction, so
+	// that no value served before stands for it.
+	if errors.Is(err, ErrSign) && !row.Nullable {
+		resource.Absent[selector] = struct{}{}
+	}
 	var encoded any
 	if err == nil {
 		encoded, err = f.encodeCandidate(row, candidate)
@@ -646,6 +661,22 @@ func (f facts) collectRow(resource *Resource, role string, row composition.Attri
 		return
 	}
 	resource.Values[selector] = Value{Value: encoded}
+}
+
+// collectCondition records what the conditions of a row give: their value where
+// one holds, nil where that cannot be told and nothing where none holds. The
+// planner reads it only for a row whose own fact is not published.
+func (f facts) collectCondition(resource *Resource, selector Selector, row composition.AttributeRow) {
+	if row.While == nil {
+		return
+	}
+	holds, decided := f.holds(*row.While)
+	switch {
+	case holds:
+		resource.conditional[selector] = &Value{Value: row.While.Value}
+	case !decided:
+		resource.conditional[selector] = nil
+	}
 }
 
 func matching(row composition.AttributeRow, facts []graph.LensFact) []graph.LensFact {

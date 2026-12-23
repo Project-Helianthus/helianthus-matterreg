@@ -165,3 +165,46 @@ func TestCatalogCallersDoNotShareTheSides(t *testing.T) {
 		t.Fatal("a caller changed the catalog")
 	}
 }
+
+// Mutations caught: the conditions of a rule or the hops to the subject of one
+// shared between callers.
+func TestCatalogCallersDoNotShareTheRules(t *testing.T) {
+	source, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conditions, hops int
+	change := func(rows []composition.AttributeRow) {
+		for _, row := range rows {
+			if row.While == nil {
+				continue
+			}
+			for i := range row.While.Any {
+				condition := &row.While.Any[i]
+				condition.Is, conditions = "changed", conditions+1
+				for j := range condition.Fact.Via {
+					condition.Fact.Via[j].Relation, hops = "changed", hops+1
+				}
+			}
+			row.While.Value = "changed"
+		}
+	}
+	for _, kind := range []string{"resource.evse", "resource.battery_pack"} {
+		want, ok := source.Lookup(kind)
+		if !ok {
+			t.Fatal("no profile of " + kind)
+		}
+		first, _ := source.Lookup(kind)
+		change(first.Attributes)
+		for _, part := range first.Parts {
+			change(part.Attributes)
+		}
+		again, _ := source.Lookup(kind)
+		if reflect.DeepEqual(first, want) || !reflect.DeepEqual(again, want) {
+			t.Errorf("a caller changed the catalog of %s", kind)
+		}
+	}
+	if conditions == 0 || hops == 0 {
+		t.Fatalf("%d conditions and %d hops changed", conditions, hops)
+	}
+}

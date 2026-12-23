@@ -72,6 +72,20 @@ func rowText(t *testing.T, row composition.AttributeRow) string {
 	add(row.WithFeature != 0, "with_feature", row.WithFeature)
 	add(len(row.Features) != 0, "features", row.Features)
 	add(row.Require != 0, "require", row.Require)
+	if row.While != nil {
+		line += " while=" + jsonText(t, row.While.Value)
+		for _, condition := range row.While.Any {
+			fact := condition.Fact
+			line += fmt.Sprintf(" {%s@%s %s [%s] is %s", fact.PackID, fact.PackVersion, fact.Element, fact.Dimension, jsonText(t, condition.Is))
+			if fact.Own {
+				line += " own"
+			}
+			if len(fact.Via) != 0 {
+				line += " via=" + jsonText(t, hopText(fact.Via))
+			}
+			line += "}"
+		}
+	}
 	return line
 }
 
@@ -87,6 +101,9 @@ func profileText(t *testing.T, profile composition.Profile) []string {
 			line := " part " + above + part.Role
 			if part.Optional {
 				line += " optional"
+			}
+			if part.Complete {
+				line += " complete"
 			}
 			if part.Each != nil {
 				line += " each " + part.Each.Kind + " else " + hopText(part.Each.Path)

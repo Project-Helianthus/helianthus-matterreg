@@ -245,8 +245,9 @@ func TestTheRosterNamesTheFallbackOfARow(t *testing.T) {
 }
 
 // TestFactoryUsesTheProfileOfEveryDeviceKind publishes one resource of each
-// catalog kind with one mapped fact. An inverter and a grid connection have a null
-// or a declared value for every fact they lack; each other kind is refused by its
+// catalog kind with one mapped fact. A battery pack, a charger, a heat
+// generator, an inverter and a grid connection have a null or a declared value,
+// or no part, for every fact they lack; each other kind is refused by its
 // missing rows and none for want of a profile.
 func TestFactoryUsesTheProfileOfEveryDeviceKind(t *testing.T) {
 	source, err := catalog.Load()
@@ -287,7 +288,8 @@ func TestFactoryUsesTheProfileOfEveryDeviceKind(t *testing.T) {
 		served = append(served, endpoint.Kind)
 	}
 	slices.Sort(served)
-	if !slices.Equal(served, []string{"resource.grid_connection", "resource.inverter"}) || len(report.Refused) != len(items)-len(served) {
+	want := []string{"resource.battery_pack", "resource.evse", "resource.grid_connection", "resource.heat_generator", "resource.inverter"}
+	if !slices.Equal(served, want) || len(report.Refused) != len(items)-len(served) {
 		t.Fatalf("%d resources, served %v, refused %+v", len(items), served, report.Refused)
 	}
 	for _, refusal := range report.Refused {

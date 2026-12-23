@@ -188,8 +188,13 @@ func (h *house) set(id, element string, value *semreg.Value, dimensions ...any) 
 		return
 	}
 	candidate := semreg.CandidateID(fmt.Sprintf("candidate-%d", len(h.facts)))
+	// An energy power is signed: the catalog gives it the direction of the feeder.
+	var sign *graph.LensSign
+	if element == "energy.esa.minimum_power" || element == "energy.esa.maximum_power" {
+		sign = &graph.LensSign{Relation: &graph.ElementRef{ID: "infrastructure.relation.feeder_circuit"}}
+	}
 	h.facts = append(h.facts, houseFact{lens: lensOf(element), fact: graph.LensFact{
-		Subject: semreg.ResourceID(id), Key: key,
+		Subject: semreg.ResourceID(id), Key: key, Sign: sign,
 		Candidates: []semreg.FactCandidate{{
 			CandidateID: candidate, Value: value,
 			Times: semreg.Times{ReceivedAt: semreg.TimePoint{UnixNanoseconds: semreg.Int64(fmt.Sprint(observedAt * int64(time.Second))), ClockID: "clock.utc", UncertaintyNS: "0"}},

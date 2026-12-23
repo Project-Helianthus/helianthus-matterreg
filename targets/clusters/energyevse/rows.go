@@ -35,23 +35,34 @@ func Rows(part string) []composition.AttributeRow {
 	moment := func(attribute uint32, element string) composition.AttributeRow {
 		return partrows.OrNull(itself.Fact(attribute, element, "time_to_epoch_second"))
 	}
+	// The maximum is the current the connector allocates and, without one, the
+	// current the charger is configured for.
+	maximum := partrows.OrDeclared(current(connector, 0x0007, "evse.limit.allocated_current"), 0)
+	maximum.Fallback = "evse.limit.configured_current"
+	maximum.FallbackSource = &composition.FactSource{PackID: itself.Pack, PackVersion: itself.Version, Dimension: itself.Dimension}
+	supply := itself.Coded(0x0001, "evse.status.supply", map[string]uint64{
+		"disabled": 0, "discharging_enabled": 0, "charging_enabled": 1, "enabled": 1, "disabled_error": 3, "disabled_diagnostics": 4,
+	})
+	fault := itself.Coded(0x0002, "evse.status.fault_cause", map[string]uint64{
+		"no_error": 0, "meter_failure": 1, "over_voltage": 2, "under_voltage": 3, "over_current": 4, "contact_wet_failure": 5,
+		"contact_dry_failure": 6, "ground_fault": 7, "power_loss": 8, "power_quality": 9, "pilot_short_circuit": 10,
+		"emergency_stop": 11, "ev_disconnected": 12, "wrong_power_supply": 13, "live_neutral_swap": 14, "over_temperature": 15, "other": 255,
+	})
 	return partrows.Cluster{Table: Table(), Features: []string{"PREF"}}.State(part,
 		// A charger that discharges has no state here without the feature V2X.
 		partrows.OrNull(connector.Coded(0x0000, "evse.status.state", map[string]uint64{
 			"not_plugged_in": 0, "plugged_in_no_demand": 1, "plugged_in_demand": 2, "plugged_in_charging": 3, "session_ending": 5, "fault": 6,
 		})),
-		itself.Coded(0x0001, "evse.status.supply", map[string]uint64{
-			"disabled": 0, "discharging_enabled": 0, "charging_enabled": 1, "enabled": 1, "disabled_error": 3, "disabled_diagnostics": 4,
-		}),
-		itself.Coded(0x0002, "evse.status.fault_cause", map[string]uint64{
-			"no_error": 0, "meter_failure": 1, "over_voltage": 2, "under_voltage": 3, "over_current": 4, "contact_wet_failure": 5,
-			"contact_dry_failure": 6, "ground_fault": 7, "power_loss": 8, "power_quality": 9, "pilot_short_circuit": 10,
-			"emergency_stop": 11, "ev_disconnected": 12, "wrong_power_supply": 13, "live_neutral_swap": 14, "over_temperature": 15, "other": 255,
-		}),
+		// Disabled while the connector allocates no current, and ChargingEnabled
+		// otherwise.
+		partrows.While(partrows.OrDeclared(supply, 1), 0, connector.Is("evse.limit.allocated_current", 0)),
+		// Other while the charger or its connector reports a fault.
+		partrows.While(partrows.OrDeclared(fault, 0), 255,
+			itself.Is("evse.status.fault", "present"), connector.Is("evse.status.state", "fault")),
 		moment(0x0003, "evse.limit.charging_enabled_until"),
-		current(itself, 0x0005, "evse.limit.configured_current"),
-		current(connector, 0x0006, "evse.limit.minimum_charge_current"),
-		current(connector, 0x0007, "evse.limit.allocated_current"),
+		partrows.OrDeclared(current(itself, 0x0005, "evse.limit.configured_current"), 0),
+		partrows.OrDeclared(current(connector, 0x0006, "evse.limit.minimum_charge_current"), 6000),
+		maximum,
 		current(itself, 0x0009, "evse.limit.user_maximum_charge_current"),
 		moment(0x0023, "evse.target.next_start"), moment(0x0024, "evse.target.next_target_time"),
 		energy(itself, 0x0025, "evse.target.next_required_energy"),

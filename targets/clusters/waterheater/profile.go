@@ -105,8 +105,12 @@ func managementRows() []composition.AttributeRow {
 	}
 	boost := fact(0x0005, boostState, "symbol_to_enum")
 	boost.Symbols = partrows.Codes(boostState, map[string]uint64{"inactive": 0, "active": 1})
+	// A circuit without these facts has the heat source Other, no demand and no
+	// boost.
 	return management().State("",
-		heatSources(0x0000, "thermal.dhw.heater_types"), heatSources(0x0001, "thermal.dhw.heat_demand"), boost)
+		partrows.OrDeclared(heatSources(0x0000, "thermal.dhw.heater_types"), 16),
+		partrows.OrDeclared(heatSources(0x0001, "thermal.dhw.heat_demand"), 0),
+		partrows.OrDeclared(boost, 0))
 }
 
 // modes are the entries of SupportedModes in the order of their mode numbers.

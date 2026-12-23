@@ -85,6 +85,9 @@ type Resource struct {
 	ValueRefusals []ValueRefusal
 
 	facts facts
+	// conditional holds, for the rows with conditions, the value that one which
+	// holds gives, or nil where that cannot be told.
+	conditional map[Selector]*Value
 	// profile is the profile of the kind with its repeated parts, nil for a
 	// resource that was not read from a lens.
 	profile *composition.Profile
@@ -558,12 +561,13 @@ func numbered(rows *partRows, id string) (selectors []Selector, keys []string) {
 // settle gives every dynamic row its value. A row whose fact has no usable value
 // is null where the attribute is nullable and otherwise keeps the last value
 // served. With no such value an optional attribute is not served, and a
-// mandatory one is returned by name.
+// mandatory one is returned by name, unless it is one of a Complete part, which
+// is then left out.
 func settle(rows *partRows, r Resource, last, values map[Selector]any, report *Report) []string {
 	var unknown []string
 	served := rows.Dynamic[:0]
 	for _, row := range rows.Dynamic {
-		value, ok, err := resolve(row, r.Values)
+		value, ok, err := r.valueOf(row)
 		if err != nil {
 			report.Values = append(report.Values, ValueRefusal{
 				ResourceID: r.ID, Row: rowName(rows.Role, row.Row), Element: row.Row.Element, Reason: err.Error(),
@@ -587,10 +591,43 @@ func settle(rows *partRows, r Resource, last, values map[Selector]any, report *R
 		served = append(served, row)
 	}
 	rows.Dynamic = served
+	children := rows.Children[:0]
 	for _, child := range rows.Children {
-		unknown = append(unknown, settle(child, r, last, values, report)...)
+		missed := settle(child, r, last, values, report)
+		if len(missed) > 0 && child.Complete {
+			forget(child, values)
+			continue
+		}
+		unknown, children = append(unknown, missed...), append(children, child)
 	}
+	rows.Children = children
 	return unknown
+}
+
+// forget takes away the values of a part that is left out, so that none of them
+// counts as served.
+func forget(rows *partRows, values map[Selector]any) {
+	for _, row := range rows.Dynamic {
+		delete(values, row.Selector)
+	}
+	for _, child := range rows.Children {
+		forget(child, values)
+	}
+}
+
+// valueOf is the value of one row. A row whose fact is not published takes the
+// value of its conditions, where one holds, before its declared one. It has none
+// where a condition cannot be decided.
+func (r Resource) valueOf(row dynamicRow) (any, bool, error) {
+	stand, stated := r.conditional[row.Selector]
+	switch {
+	case !row.Absent || !stated:
+		return resolve(row, r.Values)
+	case stand == nil:
+		return nil, false, nil
+	}
+	value, err := convertRow(row.Row, stand.Value)
+	return value, err == nil, err
 }
 
 func shapeOf(kind string, rows *partRows) string {

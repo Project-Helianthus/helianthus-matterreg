@@ -64,6 +64,9 @@ type partRows struct {
 	Missing  []string
 	Rows     []string
 	Children []*partRows
+	// Complete says that the part is there only while every one of its
+	// mandatory rows has a value.
+	Complete bool
 }
 
 // dynamicRow is one attribute whose value can change. Fields holds the member
@@ -107,7 +110,8 @@ func classifyFed(profile composition.Profile, admitted fed, known func(Selector)
 	return root, nil
 }
 
-// classifyParts leaves out a part that depends on a fact no resource publishes.
+// classifyParts leaves out a part that depends on a fact no resource publishes,
+// and a Complete part with a mandatory row that has no source.
 func classifyParts(parts []composition.PartSpec, admitted fed, known func(Selector) (any, bool)) ([]*partRows, error) {
 	var out []*partRows
 	for _, part := range parts {
@@ -117,6 +121,9 @@ func classifyParts(parts []composition.PartSpec, admitted fed, known func(Select
 		child, err := classifyPart(part, admitted, known)
 		if err != nil {
 			return nil, err
+		}
+		if part.Complete && len(missingOf(child)) > 0 {
+			continue
 		}
 		out = append(out, child)
 	}
@@ -135,7 +142,7 @@ func classifyPart(part composition.PartSpec, admitted fed, known func(Selector) 
 	if part.Count > 1 {
 		return nil, fmt.Errorf("part %s is repeated %d times and the profile states no source-backed role for a repeat", part.Role, part.Count)
 	}
-	node := &partRows{Role: part.Role, DeviceTypeID: part.DeviceTypeID}
+	node := &partRows{Role: part.Role, DeviceTypeID: part.DeviceTypeID, Complete: part.Complete}
 	servers := make([]uint32, 0, len(part.Servers))
 	for _, server := range part.Servers {
 		servers = append(servers, server.ClusterID)
