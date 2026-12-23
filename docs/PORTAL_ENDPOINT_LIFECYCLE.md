@@ -38,6 +38,12 @@ Go package embeds that file and the Python rule reads the same file; there is
 no second list. A malformed list is refused. The rule adds no mapped row and
 never upgrades a roster disposition.
 
+The devices are the current resources of the captured cut whose kind has a
+profile, whatever their relations. The installation hierarchy says what contains
+what. A device that its roots do not lead to is read from the device itself,
+through the hierarchy lens and then every joined lens. A resource that is retired
+or no longer in the cut loses its endpoint with the update that reads that.
+
 A published resource gets an endpoint when its kind has a profile and every
 mandatory row of the profile has a source element or a declared value. Otherwise
 the report of the bridge names the reason and the missing rows. A resource whose

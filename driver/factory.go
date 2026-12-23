@@ -241,15 +241,11 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	if err != nil {
 		return nil, err
 	}
+	lens, joined := Lenses()
 	cfg := node.Config{
 		StoreDir: plan.Transports[0].ConfigKey,
-		// The development bridge starts from the catalog installation
-		// hierarchy. The default request must also work on an empty site.
-		Lens: graph.LensRequest{
-			Lens: "lens.installation_hierarchy", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
-			Direction: graph.DirectionBoth, Depth: 16, PageSize: 50,
-		},
-		Join:     joinedLenses(),
+		Lens:     lens,
+		Join:     joined,
 		Profiles: f.profiles,
 		Roster:   f.roster,
 		Listen:   network.Listen,
@@ -275,6 +271,16 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	return &instance{cfg: cfg}, nil
 }
 
+// Lenses returns the lens requests of every bridge the factory constructs: the
+// installation hierarchy and the lenses joined to it. The request of the
+// hierarchy must also work on an empty site.
+func Lenses() (hierarchy graph.LensRequest, joined []graph.LensRequest) {
+	return graph.LensRequest{
+		Lens: "lens.installation_hierarchy", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionBoth, Depth: 16, PageSize: 50,
+	}, joinedLenses()
+}
+
 // joinedLenses are the lenses that add facts to the resources of the
 // installation hierarchy. lens.thermal serves the energy and hydraulic planes,
 // with the energy facts of the heat generators and the ratings of the pumps.
@@ -283,7 +289,8 @@ func (f *factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 // of inverters, packs, chargers and grid connections with the relations to their
 // meters, and lens.equipment_composition their states and faults. The roots of
 // these two do not lead to every such device, so they are also read from each
-// device they have not reached.
+// device they have not reached. From a device of the cut that the installation
+// hierarchy does not reach, the node reads each of these lenses.
 func joinedLenses() []graph.LensRequest {
 	request := func(lens semreg.DefinitionID, entry graph.EntryKind, depth int) graph.LensRequest {
 		return graph.LensRequest{

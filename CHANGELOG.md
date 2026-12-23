@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A battery behind an inverter, a heat generator of any maker, an inverter, a
+  meter or grid connection and a charger have their endpoint as soon as a driver
+  publishes them. The bridge takes its devices from the captured cut: every
+  current resource whose kind has a profile. The installation hierarchy still
+  says what contains what; a device its roots do not lead to is read from the
+  device itself. Devices of the hierarchy keep their endpoint numbers and
+  values. `driver.Lenses` returns the lens requests of the bridges the factory
+  constructs.
+
 - A host checks its bridge with the program `cmd/bridge-read`: it joins one
   bridge at a loopback address with the setup passcode, reads the endpoints with
   their device types and the named attributes, and prints one JSON line for each

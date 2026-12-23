@@ -107,24 +107,42 @@ func (b *Bridge) applyCut(ctx context.Context, input driver.SemanticInput, cut d
 	if err := cut.Validate(); err != nil {
 		return Report{}, err
 	}
-	resources, err := b.readResources(ctx, input, cut.Ref)
+	resources, err := b.readResources(ctx, input, cut.Ref, b.devicesOf(cut))
 	if err != nil {
 		return Report{}, err
 	}
 	return b.Apply(ctx, resources)
 }
 
+// devicesOf returns the devices of a cut: every current resource of its
+// snapshots whose kind has a profile, whatever its relations.
+func (b *Bridge) devicesOf(cut driver.SemanticCut) []semreg.ResourceID {
+	var devices []semreg.ResourceID
+	for _, snapshot := range cut.Snapshots {
+		for _, resource := range snapshot.Resources {
+			if _, ok := b.profiles[string(resource.Kind)]; ok && resource.State == semreg.ResourceCurrent {
+				devices = append(devices, resource.ResourceID)
+			}
+		}
+	}
+	slices.Sort(devices)
+	return slices.Compact(devices)
+}
+
 // readResources reads the live resources of one cut. The configured lens says
-// which resources there are and how they are contained. The further lenses are
-// read from the same cut and add facts and relations, joined by the identity of
-// the resource.
+// how they are contained. A device of the cut that it does not reach from its
+// roots is read with it from the device itself, so that the containment around
+// that device is known too. The further lenses are read from the same cut and
+// add facts and relations, joined by the identity of the resource.
 //
 // A further lens whose entry is a resource it does not name is read for each
-// resource with a profile that the lens has not reached yet. The planes of a
-// lens follow only their own relations, so its roots do not lead to every such
-// resource.
-func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef) ([]Resource, error) {
-	lens, err := readLens(ctx, input, ref, b.cfg.Lens)
+// resource with a profile that the roots of the configured lens lead to and the
+// lens has not reached yet. The planes of a lens follow only their own
+// relations, so its roots do not lead to every such resource. A device that the
+// roots of the configured lens do not lead to is then read in this way with
+// every further lens, after all of the others.
+func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef, devices []semreg.ResourceID) ([]Resource, error) {
+	lens, unrelated, err := b.readContainment(ctx, input, ref, devices)
 	if err != nil {
 		return nil, err
 	}
@@ -146,25 +164,84 @@ func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, 
 		joined.Facts = append(joined.Facts, further.Facts...)
 		return nil
 	}
-	for _, request := range b.cfg.Join {
-		if request.Entry.Kind != graph.EntryResource || request.Entry.Resource != "" {
-			if err := join(request); err != nil {
-				return nil, err
-			}
-			continue
-		}
+	// readEach reads a lens from each resource with a profile that it has not
+	// reached, among those that are unrelated or among the others.
+	readEach := func(request graph.LensRequest, alone bool) error {
 		for _, resource := range lens.Resources {
 			id := resource.Resource.ResourceID
-			if _, ok := b.profiles[string(resource.Resource.Kind)]; !ok || reached[request.Lens][id] {
+			if _, ok := b.profiles[string(resource.Resource.Kind)]; !ok || unrelated[id] != alone || reached[request.Lens][id] {
 				continue
 			}
-			request.Entry.Resource = id
+			request.Entry = graph.EntryPoint{Kind: graph.EntryResource, Resource: id}
 			if err := join(request); err != nil {
-				return nil, err
+				return err
 			}
 		}
+		return nil
 	}
-	return b.resourcesOf(lens, joined), nil
+	for _, request := range b.cfg.Join {
+		if request.Entry.Kind == graph.EntryResource && request.Entry.Resource == "" {
+			err = readEach(request, false)
+		} else {
+			err = join(request)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, request := range b.cfg.Join {
+		if err := readEach(request, true); err != nil {
+			return nil, err
+		}
+	}
+	out := b.resourcesOf(lens, joined)
+	for i := range out {
+		out[i].unrelated = unrelated[semreg.ResourceID(out[i].ID)]
+	}
+	return out, nil
+}
+
+// readContainment reads the configured lens, and from each device it has not
+// reached the same lens with that device as its entry. It returns the resources
+// these further reads added, which the roots of the lens do not lead to.
+func (b *Bridge) readContainment(ctx context.Context, input driver.SemanticInput, ref graph.CutRef, devices []semreg.ResourceID) (graph.LensResult, map[semreg.ResourceID]bool, error) {
+	lens, err := readLens(ctx, input, ref, b.cfg.Lens)
+	if err != nil {
+		return graph.LensResult{}, nil, err
+	}
+	known, unrelated := map[semreg.ResourceID]bool{}, map[semreg.ResourceID]bool{}
+	for _, resource := range lens.Resources {
+		known[resource.Resource.ResourceID] = true
+	}
+	related := map[string]bool{}
+	for _, relation := range lens.Relations {
+		related[relationKeyOf(relation)] = true
+	}
+	for _, device := range devices {
+		if known[device] {
+			continue
+		}
+		request := b.cfg.Lens
+		request.Entry = graph.EntryPoint{Kind: graph.EntryResource, Resource: device}
+		further, err := readLens(ctx, input, ref, request)
+		if err != nil {
+			return graph.LensResult{}, nil, err
+		}
+		for _, resource := range further.Resources {
+			if id := resource.Resource.ResourceID; !known[id] {
+				known[id], unrelated[id] = true, true
+				lens.Resources = append(lens.Resources, resource)
+			}
+		}
+		for _, relation := range further.Relations {
+			if key := relationKeyOf(relation); !related[key] {
+				related[key] = true
+				lens.Relations = append(lens.Relations, relation)
+			}
+		}
+		lens.Facts = joinFacts(lens.Facts, further.Facts)
+	}
+	return lens, unrelated, nil
 }
 
 // joinFacts adds the facts of the further lenses to those of the first one. Two
