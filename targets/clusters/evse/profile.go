@@ -77,8 +77,9 @@ var (
 	charger = subject("evse.dimension.evse")
 	phase   = subject("evse.dimension.phase")
 	meter   = subject("evse.dimension.meter", composition.Hop{Relation: "evse.relation.evse_meter"})
-	// charging are the relations whose direction enters the charger.
-	charging = []string{"relation.electrical_supply"}
+	// charging is the sign reference of a power of the charger and of its
+	// phases: positive is power that enters the vehicle.
+	charging = []string{"evse.relation.connector_supply"}
 	accuracy = partrows.Accuracy{Subject: meter, Prefix: "evse"}
 )
 

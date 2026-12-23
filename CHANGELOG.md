@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A controller reads the alternating current power of each inverter, charger,
+  battery pack and grid connection, and of their phases, with import positive:
+  generation and export are negative, charging is positive and discharging
+  negative. The current of a battery pack follows its power. A value whose source
+  states no direction is null, and the report names it. The SemReg and Matter
+  target pins move to the revisions that give each signed element one direction.
+
 - A heating zone that publishes a cooling setpoint and a cooling mode cools: its
   Thermostat has the Cooling feature, alone or next to Heating, with the cooling
   setpoint and limits, and with AutoMode and the dead band where the zone does
@@ -24,9 +31,8 @@
   an end time and current limits, disabled and limited to a user maximum, and the
   power of a battery or charger can be adjusted, through SemReg operations with
   the value read back. A power whose source states no direction is null, and the
-  report names it; that is so for the AC power of an inverter, the power and
-  current of a battery pack, and the power of a charger and a grid connection. A
-  battery pack without a fault list gets no endpoint. The driver also reads
+  report names it. A battery pack without a fault list gets no endpoint. The
+  driver also reads
   `lens.energy_flow` and `lens.equipment_composition`. The Matter target pin moves
   to the current revision, whose three cooling items the 1.6.1 ledger withholds.
 

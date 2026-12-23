@@ -106,12 +106,13 @@ func (f facts) encodeCandidate(row composition.AttributeRow, candidate semreg.Fa
 }
 
 // signed takes the value of a row with a sign rule to the sign of its attribute,
-// by the sign reference the catalog gives the fact.
+// by the sign reference the catalog gives the fact. A candidate whose source
+// states no direction is not in the direction of that reference.
 func signed(row composition.AttributeRow, fact graph.LensFact, candidate semreg.FactCandidate) (semreg.FactCandidate, error) {
 	if row.Sign == nil {
 		return candidate, nil
 	}
-	if fact.Sign == nil || fact.Sign.NativeConvention || fact.Sign.Relation == nil {
+	if fact.Sign == nil || fact.Sign.Relation == nil || candidate.Quality.DirectionUnstated() {
 		return candidate, ErrSign
 	}
 	relation := string(fact.Sign.Relation.ID)

@@ -278,8 +278,12 @@ phase is published.
 | `Accuracy` | `infrastructure.accuracy.*` of the one meter, by measurement type | the widest range the data model admits |
 
 **Sign.** Import is positive in Matter. `infrastructure.power.pcc` and
-`infrastructure.ac.active_power` state no direction today, so both attributes are
-null and the report of the bridge names them.
+`infrastructure.ac.active_power` are positive for flow from the public grid into
+the premises, with the sign reference
+`infrastructure.relation.grid_connection_feeder`, so both keep their sign and an
+exporting connection reads negative. A value that its source publishes with
+`quality.reason.direction_unstated` is null, and the report of the bridge names
+it.
 
 **Fold and loss.** The meter (`infrastructure.dimension.meter`) folds into the
 endpoint of the connection as a declared identity loss.

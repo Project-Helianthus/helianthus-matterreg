@@ -25,8 +25,9 @@ var (
 	phase      = subject("infrastructure.dimension.phase")
 	meter      = subject("infrastructure.dimension.meter", composition.Hop{Relation: "infrastructure.relation.grid_connection_meter"})
 	accuracy   = partrows.Accuracy{Subject: meter, Prefix: "infrastructure"}
-	// entering are the relations whose direction enters the premises.
-	entering = []string{"infrastructure.relation.grid_connection_feeder", "infrastructure.relation.feeder_circuit", "relation.electrical_supply"}
+	// entering is the sign reference of a power of the connection and of its
+	// phases: positive flow is from the public grid into the premises.
+	entering = []string{"infrastructure.relation.grid_connection_feeder"}
 )
 
 // ConnectionRows returns the rows of the sensor of a whole grid connection.

@@ -77,13 +77,15 @@ type plant struct {
 	resources []semreg.Resource
 	relations []semreg.RelationInstance
 	facts     map[string]plantFact
-	store     *graph.CutStore
-	members   map[semreg.Digest]semreg.Snapshot
-	commits   []graph.CutRef
-	routes    bool
-	status    driver.OperationStatus
-	readback  func(element string, wished semreg.Value) semreg.Value
-	requests  []driver.OperationRequest
+	// unstated names the elements whose source states no direction.
+	unstated map[semreg.DefinitionID]bool
+	store    *graph.CutStore
+	members  map[semreg.Digest]semreg.Snapshot
+	commits  []graph.CutRef
+	routes   bool
+	status   driver.OperationStatus
+	readback func(element string, wished semreg.Value) semreg.Value
+	requests []driver.OperationRequest
 }
 
 func newPlant(t *testing.T) *plant {
@@ -218,11 +220,15 @@ func (p *plant) snapshot() (semreg.Snapshot, error) {
 			OriginID: semreg.OriginID(fmt.Sprintf("origin:fact:%d", i)), Kind: semreg.OriginNativeObservation, SourceID: &source, SourceEpochID: &epoch,
 			BindingID: &binding, Evidence: plantEvidence("fact"),
 		}
+		reasons := []semreg.DefinitionID{}
+		if p.unstated[fact.key.FactID] {
+			reasons = append(reasons, semreg.ReasonDirectionUnstated)
+		}
 		s.Facts = append(s.Facts, semreg.FactEnvelope{AssetID: plantAsset, Key: fact.key, Conflicts: []semreg.Conflict{}, Revision: "1", Candidates: []semreg.FactCandidate{{
 			CandidateID: semreg.CandidateID(fmt.Sprintf("candidate:%d", i)), Key: fact.key, Value: fact.value,
 			Quality: semreg.Quality{
 				Assertion: semreg.AssertionObserved, Qualification: semreg.QualificationQualified, Promotion: semreg.PromotionPromoted, Validity: semreg.ValidityGood,
-				Availability: semreg.AvailabilityAvailable, Freshness: semreg.FreshnessFresh, Reasons: []semreg.DefinitionID{},
+				Availability: semreg.AvailabilityAvailable, Freshness: semreg.FreshnessFresh, Reasons: reasons,
 			},
 			Times:           semreg.Times{ReceivedAt: plantTime(0), ReceiptMonotonic: plantClock("5"), EvaluatedAt: plantTime(0), EvaluateMonotonic: plantClock("6")},
 			FreshnessPolicy: semreg.FreshnessPolicy{PolicyID: "policy:plant", Version: "1.0.0", FreshForNS: "30", RetainForNS: "300", MaxWallUncertaintyNS: "1"},
@@ -709,7 +715,7 @@ func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T)
 	t.Run("solar power", func(t *testing.T) {
 		sensor, direct := s.part(inverterID, solarpower.RoleElectricalSensor), s.part(inverterID, solarpower.RoleDirectCurrent)
 		s.expect(sensor, clusterElecPwr, map[uint32]any{
-			0: uint64(2), 1: uint64(4), 4: int64(230500), 5: int64(18200), 8: nil, 14: int64(49980), attrFeatureMap: uint64(2),
+			0: uint64(2), 1: uint64(4), 4: int64(230500), 5: int64(18200), 8: int64(-4200000), 14: int64(49980), attrFeatureMap: uint64(2),
 		})
 		s.expect(sensor, clusterElecEnrg, map[uint32]any{2: total(1000000000), attrFeatureMap: uint64(6)})
 		s.expect(direct, clusterElecPwr, map[uint32]any{0: uint64(1), 1: uint64(3), 4: int64(610000), 5: int64(7084), 8: int64(-4321500), attrFeatureMap: uint64(1)})
@@ -732,7 +738,7 @@ func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T)
 	t.Run("battery storage", func(t *testing.T) {
 		alternating, direct := s.part(packID, batterystorage.RoleElectricalSensorAC), s.part(packID, batterystorage.RoleElectricalSensorDC)
 		s.expect(alternating, clusterElecPwr, map[uint32]any{0: uint64(2), 4: nil, 5: nil, 8: int64(1550000)})
-		s.expect(direct, clusterElecPwr, map[uint32]any{0: uint64(1), 4: int64(51200), 5: nil, 8: nil})
+		s.expect(direct, clusterElecPwr, map[uint32]any{0: uint64(1), 4: int64(51200), 5: int64(29000), 8: int64(1500000)})
 		s.expect(direct, clusterElecEnrg, map[uint32]any{1: total(100000000), 2: total(50000000), attrFeatureMap: uint64(7)})
 		s.expect(s.part(packID, batterystorage.RolePowerSourceWired), clusterPowerSrc, map[uint32]any{0: uint64(0), 2: "Mains", attrFeatureMap: uint64(1)})
 		s.expect(s.part(packID, batterystorage.RolePowerSourceBattery), clusterPowerSrc, map[uint32]any{
@@ -757,10 +763,10 @@ func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T)
 			0x23: nil, 0x24: nil, 0x25: nil, 0x26: nil, 0x40: nil, 0x41: uint64(5400), 0x42: int64(10000000), attrFeatureMap: uint64(1),
 		})
 		sensor := s.part(chargerID, evse.RoleElectricalSensor)
-		s.expect(sensor, clusterElecPwr, map[uint32]any{0: uint64(2), 1: uint64(2), 8: nil, 14: int64(50000)})
+		s.expect(sensor, clusterElecPwr, map[uint32]any{0: uint64(2), 1: uint64(2), 8: int64(11040000), 14: int64(50000)})
 		s.expect(sensor, clusterElecEnrg, map[uint32]any{1: total(10000000000), attrFeatureMap: uint64(5)})
 		for i, voltage := range []int64{230100, 230200, 230300} {
-			s.expect(s.part(chargerID, phaseRole(chargerID, i+1)), clusterElecPwr, map[uint32]any{1: uint64(3), 4: voltage, 5: int64(16000 + i), 8: nil})
+			s.expect(s.part(chargerID, phaseRole(chargerID, i+1)), clusterElecPwr, map[uint32]any{1: uint64(3), 4: voltage, 5: int64(16000 + i), 8: int64(3680000)})
 		}
 		s.expect(s.part(chargerID, evse.RoleDeviceEnergyMgmt), clusterEnergy, map[uint32]any{
 			0: uint64(0), 6: nil, attrFeatureMap: uint64(3),
@@ -771,7 +777,7 @@ func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T)
 	})
 	t.Run("grid connection", func(t *testing.T) {
 		at := s.endpoint(gridID)
-		s.expect(at, clusterElecPwr, map[uint32]any{0: uint64(2), 1: uint64(2), 8: nil, 14: int64(50012)})
+		s.expect(at, clusterElecPwr, map[uint32]any{0: uint64(2), 1: uint64(2), 8: int64(2500000), 14: int64(50012)})
 		s.expect(at, clusterElecEnrg, map[uint32]any{1: total(20000000000), 2: total(10000000000), attrFeatureMap: uint64(7)})
 		for i, voltage := range []int64{231100, 231200, 231300} {
 			s.expect(s.part(gridID, phaseRole(gridID, i+1)), clusterElecPwr, map[uint32]any{4: voltage, 5: int64(5000 + 1000*i), 8: nil})
@@ -782,17 +788,94 @@ func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T)
 		}
 	})
 
-	// The value of a signed fact without a stated direction is refused by name.
-	got := map[string][]string{}
-	for _, value := range report.Values {
-		if !withoutDirection(value) {
-			t.Errorf("value refusal %+v", value)
-		}
-		got[value.ResourceID] = append(got[value.ResourceID], value.Row)
+	// Every source states its direction, so no value is refused.
+	if len(report.Values) != 0 {
+		t.Errorf("value refusals %+v", report.Values)
 	}
-	for id, count := range map[string]int{inverterID: 1, packID: 2, chargerID: 4, gridID: 1} {
-		if len(got[id]) != count {
-			t.Errorf("%s refuses %q, want %d values without a direction", id, got[id], count)
+}
+
+// exchanging are the four devices with the inverter generating, the vehicle
+// charging, the battery discharging and the grid connection exporting. A value
+// is in the direction of its element, so what leaves the battery and the
+// premises is negative.
+func exchanging(p *plant) {
+	fourDevices(p)
+	p.set(packID+"-interface", "storage.interface.ac_power", quantityOf("-1550", 0, "unit.watt"))
+	p.set(packID, "storage.pack.power", quantityOf("-1500", 0, "unit.watt"))
+	p.set(packID, "storage.pack.current", quantityOf("-29", 0, "unit.ampere"))
+	p.set(gridID, "infrastructure.power.pcc", quantityOf("-2500", 0, "unit.watt"))
+	for i, power := range []string{"-810", "-820", "-830"} {
+		p.set(fmt.Sprintf("%s-phase-%d", gridID, i+1), "infrastructure.ac.active_power", quantityOf(power, 0, "unit.watt"))
+	}
+}
+
+// signedValue is one attribute that reads a signed element, with the value the
+// target states for what exchanging publishes. Import is positive.
+type signedValue struct {
+	element, resource, role string
+	attribute               uint32
+	want                    int64
+}
+
+func signedValues() []signedValue {
+	values := []signedValue{
+		{"pv.ac.aggregate_active_power", inverterID, solarpower.RoleElectricalSensor, 8, -4200000},
+		{"evse.ac.total_active_power", chargerID, evse.RoleElectricalSensor, 8, 11040000},
+		{"storage.interface.ac_power", packID, batterystorage.RoleElectricalSensorAC, 8, -1550000},
+		{"storage.pack.power", packID, batterystorage.RoleElectricalSensorDC, 8, -1500000},
+		{"storage.pack.current", packID, batterystorage.RoleElectricalSensorDC, 5, -29000},
+		{"infrastructure.power.pcc", gridID, "", 8, -2500000},
+	}
+	for number := 1; number <= 3; number++ {
+		values = append(values,
+			signedValue{"evse.ac.active_power", chargerID, phaseRole(chargerID, number), 8, 3680000},
+			signedValue{"infrastructure.ac.active_power", gridID, phaseRole(gridID, number), 8, -800000 - 10000*int64(number)})
+	}
+	return values
+}
+
+func (s *station) at(value signedValue) uint16 {
+	if value.role == "" {
+		return s.endpoint(value.resource)
+	}
+	return s.part(value.resource, value.role)
+}
+
+// TestTheFourPowersCarryTheSignTheTargetStates reads the power of each device
+// and of its parts. Mutations caught: the factor of a row with the other sign,
+// and a signed row whose sign reference is not the one of its element.
+func TestTheFourPowersCarryTheSignTheTargetStates(t *testing.T) {
+	s := startStation(t, exchanging)
+	for _, value := range signedValues() {
+		s.expect(s.at(value), clusterElecPwr, map[uint32]any{value.attribute: value.want})
+	}
+	if refused := s.bridge.Report().Values; len(refused) != 0 {
+		t.Errorf("value refusals %+v", refused)
+	}
+}
+
+// TestAPowerWithoutAStatedDirectionIsNull takes the direction of one signed
+// element away at a time. Mutations caught, for each element: a row without its
+// sign rule, which keeps the value; a rule that reaches the values of another
+// element.
+func TestAPowerWithoutAStatedDirectionIsNull(t *testing.T) {
+	s := startStation(t, exchanging)
+	values := signedValues()
+	elements := map[string]int{}
+	for _, value := range values {
+		elements[value.element]++
+	}
+	for _, element := range slices.Sorted(maps.Keys(elements)) {
+		report := s.change(func(p *plant) { p.unstated = map[semreg.DefinitionID]bool{semreg.DefinitionID(element): true} })
+		for _, value := range values {
+			var want any = value.want
+			if value.element == element {
+				want = nil
+			}
+			s.expect(s.at(value), clusterElecPwr, map[uint32]any{value.attribute: want})
+		}
+		if len(report.Values) != elements[element] || slices.ContainsFunc(report.Values, func(v node.ValueRefusal) bool { return !withoutDirection(v) }) {
+			t.Errorf("%s: refusals %+v, want %d values without a direction", element, report.Values, elements[element])
 		}
 	}
 }
@@ -833,15 +916,19 @@ func accuracyEntry(measurement electricalpowermeasurement.MeasurementTypeEnum, m
 
 func withoutDirection(value node.ValueRefusal) bool { return strings.Contains(value.Reason, "sign") }
 
-// TestAChangedPowerOfAnInverterReachesTheSubscriber changes the power whose
-// direction the target states. Mutation caught: a changed fact of an optional
-// part that is not applied.
+// TestAChangedPowerOfAnInverterReachesTheSubscriber changes both powers of an
+// inverter. Mutations caught: a changed fact that is not applied, of the sensor
+// or of the optional part, and a changed value without its factor.
 func TestAChangedPowerOfAnInverterReachesTheSubscriber(t *testing.T) {
 	s := startStation(t, func(p *plant) { p.inverter(inverterID) })
-	reports := s.subscribe(s.part(inverterID, solarpower.RoleDirectCurrent), clusterElecPwr, 8)
-	s.awaitLast("the first report", reports, -4321500)
+	alternating := s.subscribe(s.part(inverterID, solarpower.RoleElectricalSensor), clusterElecPwr, 8)
+	s.awaitLast("the first report", alternating, -4200000)
+	s.change(func(p *plant) { p.set(inverterID, "pv.ac.aggregate_active_power", quantityOf("2650", 0, "unit.watt")) })
+	s.awaitLast("the changed power", alternating, -2650000)
+	direct := s.subscribe(s.part(inverterID, solarpower.RoleDirectCurrent), clusterElecPwr, 8)
+	s.awaitLast("the first report of the direct current", direct, -4321500)
 	s.change(func(p *plant) { p.set(inverterID, "pv.dc.aggregate_power", quantityOf("2750", 0, "unit.watt")) })
-	s.awaitLast("the changed power", reports, -2750000)
+	s.awaitLast("the changed direct current power", direct, -2750000)
 }
 
 // TestChargingIsEnabledWithACurrentLimitAndReadBack sends the three commands of a
