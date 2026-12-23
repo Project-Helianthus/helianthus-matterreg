@@ -181,11 +181,12 @@ data model describes the conformance of the last one elsewhere.
 inverter only where the system has no other inverter; otherwise the attribute is
 null. A running total has the time of its observation as `EndTimestamp`.
 
-**Sign.** Power that a device takes in is positive in Matter. A power whose
-catalog entry names a direction keeps its sign or is negated. A power without a
-stated direction is null, and the report of the bridge names it.
-`pv.ac.aggregate_active_power` states none today. `pv.dc.aggregate_power` is
-generated power and is negated.
+**Sign.** Import is positive in Matter. `pv.ac.aggregate_active_power` is
+positive for generated power that leaves the inverter, with the sign reference
+`pv.relation.inverter_array`, so `ActivePower` is its negated value.
+`pv.dc.aggregate_power` is generated power, never negative, and is negated too.
+A value that its source publishes with `quality.reason.direction_unstated` is
+null, and the report of the bridge names it.
 
 **Accuracy.** A sensor has one accuracy entry for each value it carries. A member
 that no fact states has the widest range the data model admits, an error of up to

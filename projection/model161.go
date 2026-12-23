@@ -17,7 +17,7 @@ const (
 	TargetVersion161              semreg.VersionLabel = "1.6.1"
 	MappingRevision161            semreg.Uint64       = "1"
 	DocsSemanticContractPath161                       = "api/v1/targets/matter-1.6.1-v1.json"
-	DocsSemanticContractSHA256161                     = "7955ae424113822379291f247d4f2232766b3cf2bda4dc8e3df38fe6632af72a"
+	DocsSemanticContractSHA256161                     = "42d67d8e545089432862b817d1cd047bf277c63e523e17b5c043afb5db8cb7bb"
 )
 
 // Model161 identifies the inspected model composition, independently of the

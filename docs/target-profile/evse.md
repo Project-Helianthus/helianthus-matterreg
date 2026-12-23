@@ -258,8 +258,11 @@ clock of SemReg counts from 1970 and that of Matter from 2000; the end time is
 converted. An `EnableCharging` without an end time names none.
 
 **Sign.** Charging is positive in Matter. `evse.ac.total_active_power` and
-`evse.ac.active_power` state no direction today, so `ActivePower` is null on all
-sensors and the report of the bridge names it.
+`evse.ac.active_power` are positive for power that enters the vehicle, with the
+sign reference `evse.relation.connector_supply`, so `ActivePower` of the charger
+and of each phase keeps its sign. A value that its source publishes with
+`quality.reason.direction_unstated` is null, and the report of the bridge names
+it.
 
 **Exact current.** The target takes `evse.ac.current` in milliampere without
 rounding. A finer value is refused and named in the report.

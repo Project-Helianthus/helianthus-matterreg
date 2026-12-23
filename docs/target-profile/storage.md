@@ -184,10 +184,12 @@ The target declares `Voltage`, `ActiveCurrent` and `CumulativeEnergyExported` of
 the alternating current sensor as null. `PowerAdjustRequest` and
 `CancelPowerAdjustRequest` use `energy.operation.adjust_power`.
 
-**Sign.** Charging is positive in Matter. `storage.interface.ac_power` states its
-direction and keeps its sign. `storage.pack.power` and `storage.pack.current`
-state none today, so both attributes are null and the report of the bridge names
-them.
+**Sign.** Charging is positive in Matter. `storage.interface.ac_power`,
+`storage.pack.power` and `storage.pack.current` are positive for charging, with
+the sign reference `storage.relation.interface_supply`, so each keeps its sign
+and a discharging battery reads negative. A value that its source publishes with
+`quality.reason.direction_unstated` is null, and the report of the bridge names
+it.
 
 **A healthy battery.** A set of symbols in SemReg has at least one symbol, and
 `storage.status.faults` and `storage.status.charge_faults` have none for the

@@ -79,7 +79,9 @@ var (
 
 func alternating() []composition.AttributeRow {
 	accuracy := partrows.Accuracy{Subject: inverter, Prefix: "pv"}
-	power := epm.Signed(epm.PowerOf(inverter, "pv.ac.aggregate_active_power"), []string{"relation.electrical_supply"}, "relation.storage_coupling")
+	// Generated power that leaves the inverter is positive in the source, and
+	// import is positive in the attribute.
+	power := epm.Signed(epm.PowerOf(inverter, "pv.ac.aggregate_active_power"), nil, "pv.relation.inverter_array")
 	rows := epm.Sensor{
 		Types: []uint16{epm.ActivePower, epm.Voltage, epm.ActiveCurrent, epm.Frequency}, Accuracy: accuracy,
 		Values: []composition.AttributeRow{

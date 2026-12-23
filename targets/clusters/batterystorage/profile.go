@@ -99,8 +99,9 @@ func subject(dimension string, via ...composition.Hop) partrows.Subject {
 var (
 	pack        = subject("storage.dimension.pack")
 	acInterface = subject("storage.dimension.interface", composition.Hop{Relation: "storage.relation.pack_interface"})
-	// charging are the relations whose direction enters the pack.
-	charging = []string{"storage.relation.interface_supply", "relation.storage_coupling", "relation.electrical_supply"}
+	// charging is the sign reference of a signed value of the pack: positive is
+	// power and current that enter it.
+	charging = []string{"storage.relation.interface_supply"}
 	types    = []uint16{epm.ActivePower, epm.Voltage, epm.ActiveCurrent}
 )
 

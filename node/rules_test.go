@@ -576,39 +576,43 @@ func contains(from, to string) graph.LensRelation {
 	return out
 }
 
-// Each part of the sign reference is varied alone. Mutations caught: a value
-// without a stated direction kept, export kept or import negated, the candidate
-// of the lens changed in place.
+// Each part of the sign reference and of the quality reasons is varied alone.
+// Mutations caught: a value without a stated direction kept, only the first
+// reason read, another reason taken for it, export kept or import negated, the
+// candidate of the lens changed in place.
 func TestTheSignOfAValueFollowsItsStatedDirection(t *testing.T) {
 	row := composition.AttributeRow{Sign: &composition.Sign{Import: []string{"a.supplies"}, Export: []string{"a.generates"}}}
 	along := func(id string) *graph.LensSign {
 		ref := semreg.PackElement(semreg.DefinitionRef{ID: semreg.DefinitionID(id)})
 		return &graph.LensSign{Relation: &ref}
 	}
-	native := along("a.supplies")
-	native.NativeConvention = true
+	unstated := []semreg.DefinitionID{semreg.ReasonDirectionUnstated}
 	power := quantity("1500", 0, "unit.watt")
 	for name, tc := range map[string]struct {
-		row   composition.AttributeRow
-		sign  *graph.LensSign
-		value semreg.Value
-		want  string
-		err   error
+		row     composition.AttributeRow
+		sign    *graph.LensSign
+		value   semreg.Value
+		want    string
+		err     error
+		reasons []semreg.DefinitionID
 	}{
-		"no rule":          {composition.AttributeRow{}, nil, power, "1500", nil},
-		"import":           {row, along("a.supplies"), power, "1500", nil},
-		"export":           {row, along("a.generates"), power, "-1500", nil},
-		"negative export":  {row, along("a.generates"), quantity("-2", 0, "unit.watt"), "2", nil},
-		"zero":             {row, along("a.generates"), quantity("0", 0, "unit.watt"), "0", nil},
-		"another relation": {row, along("a.other"), power, "", ErrSign},
-		"native":           {row, native, power, "", ErrSign},
-		"no relation":      {row, &graph.LensSign{}, power, "", ErrSign},
-		"no reference":     {row, nil, power, "", ErrSign},
-		"not a quantity":   {row, along("a.generates"), boolean(true), "", ErrKind},
-		"not a number":     {row, along("a.generates"), quantity("x", 0, "unit.watt"), "", ErrNumber},
+		"no rule":          {composition.AttributeRow{}, nil, power, "1500", nil, nil},
+		"import":           {row, along("a.supplies"), power, "1500", nil, nil},
+		"export":           {row, along("a.generates"), power, "-1500", nil, nil},
+		"negative export":  {row, along("a.generates"), quantity("-2", 0, "unit.watt"), "2", nil, nil},
+		"zero":             {row, along("a.generates"), quantity("0", 0, "unit.watt"), "0", nil, nil},
+		"another relation": {row, along("a.other"), power, "", ErrSign, nil},
+		"unstated import":  {row, along("a.supplies"), power, "", ErrSign, unstated},
+		"unstated export":  {row, along("a.generates"), power, "", ErrSign, unstated},
+		"unstated second":  {row, along("a.supplies"), power, "", ErrSign, []semreg.DefinitionID{"quality.reason.other", semreg.ReasonDirectionUnstated}},
+		"another reason":   {row, along("a.supplies"), power, "1500", nil, []semreg.DefinitionID{"quality.reason.other"}},
+		"no relation":      {row, &graph.LensSign{}, power, "", ErrSign, nil},
+		"no reference":     {row, nil, power, "", ErrSign, nil},
+		"not a quantity":   {row, along("a.generates"), boolean(true), "", ErrKind, nil},
+		"not a number":     {row, along("a.generates"), quantity("x", 0, "unit.watt"), "", ErrNumber, nil},
 	} {
 		value := tc.value
-		got, err := signed(tc.row, graph.LensFact{Sign: tc.sign}, semreg.FactCandidate{Value: &value})
+		got, err := signed(tc.row, graph.LensFact{Sign: tc.sign}, semreg.FactCandidate{Value: &value, Quality: semreg.Quality{Reasons: tc.reasons}})
 		if !errors.Is(err, tc.err) || (err == nil && got.Value.Quantity.Number.Coefficient != tc.want) {
 			t.Errorf("%s: %+v, %v; want %s, %v", name, got.Value, err, tc.want, tc.err)
 		}
