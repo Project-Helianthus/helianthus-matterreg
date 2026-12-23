@@ -758,7 +758,8 @@ func TestAA03RosterPin(t *testing.T) {
 	}
 
 	current := currentProjectionCatalog(t)
-	var shared, historicalOnly, currentOnly int
+	var shared, historicalOnly int
+	var currentOnly []semreg.DefinitionID
 	for key := range historical {
 		if !projectedCatalogItem(key.Kind, key.Ref) {
 			continue
@@ -772,15 +773,18 @@ func TestAA03RosterPin(t *testing.T) {
 	}
 	for item, ref := range current {
 		if _, ok := historical[roster161Key{Kind: item.Kind, Ref: ref}]; !ok {
-			currentOnly++
+			currentOnly = append(currentOnly, item.ItemID)
 		}
 	}
-	if shared != 1228 || historicalOnly != 0 || currentOnly != 0 {
-		t.Fatalf("catalog cohorts: %d shared, %d historical only, %d current only; want 1228, 0, 0",
-			shared, historicalOnly, currentOnly)
+	slices.Sort(currentOnly)
+	// The pinned roster predates the two battery times of the storage pack.
+	newer := []semreg.DefinitionID{"storage.state.time_remaining", "storage.state.time_to_full"}
+	if shared != 1226 || historicalOnly != 0 || !slices.Equal(currentOnly, newer) {
+		t.Fatalf("catalog cohorts: %d shared, %d historical only, current only %v; want 1226, 0, %v",
+			shared, historicalOnly, currentOnly, newer)
 	}
 	t.Logf("%d frozen roster rows; five-pack catalog cohorts: %d shared, %d historical only, %d current only",
-		len(historical), shared, historicalOnly, currentOnly)
+		len(historical), shared, historicalOnly, len(currentOnly))
 }
 
 func TestAA03RosterPinRejectsDrift(t *testing.T) {
