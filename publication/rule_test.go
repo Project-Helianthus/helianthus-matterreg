@@ -3,8 +3,6 @@ package publication
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -62,41 +60,10 @@ func mustRule(t *testing.T, rows []Row, exclusions []byte) *Rule {
 	return rule
 }
 
-type recorder struct {
-	saved [][]byte
-	fail  error
-}
-
-func (r *recorder) save(document []byte) error {
-	if r.fail != nil {
-		return r.fail
-	}
-	r.saved = append(r.saved, append([]byte(nil), document...))
-	return nil
-}
-
-func (r *recorder) last(t *testing.T) []byte {
-	t.Helper()
-	if len(r.saved) == 0 {
-		t.Fatal("no document was saved")
-	}
-	return r.saved[len(r.saved)-1]
-}
-
-func refuseSave(t *testing.T) SaveFunc {
-	return func([]byte) error {
-		t.Helper()
-		t.Fatal("a store that assigns nothing new must not save")
-		return nil
-	}
-}
-
-func syntheticID(index int) string { return fmt.Sprintf("synthetic-resource-%03d", index) }
-
 // The rule publishes two resources that share one transformed element and
 // withholds an unknown element, an excluded element and a resource with an
-// empty id. The published resources survive a save and a second load.
-func TestPublishedResourcesKeepTheirNumbersAcrossALoad(t *testing.T) {
+// empty id.
+func TestRulePublishesTransformedElementsAndNamesTheRest(t *testing.T) {
 	rule := mustRule(t, syntheticRows(), exclusionDocument(excluded))
 	decision := rule.Decide([]Live{
 		{ResourceID: resA, Element: current},
@@ -119,89 +86,6 @@ func TestPublishedResourcesKeepTheirNumbersAcrossALoad(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decision.Withheld, wantWithheld) {
 		t.Fatalf("withheld = %#v, want %#v", decision.Withheld, wantWithheld)
-	}
-
-	var disk recorder
-	store := NewStore()
-	first := store.Assign(decision.ResourceIDs(), disk.save)
-	if want := map[string]uint16{resA: 1, resB: 2}; !reflect.DeepEqual(first.Endpoints, want) || len(first.Refused) != 0 {
-		t.Fatalf("first assignment = %#v", first)
-	}
-
-	reloaded, err := Load(disk.last(t))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	second := reloaded.Assign(decision.ResourceIDs(), refuseSave(t))
-	if !reflect.DeepEqual(second.Endpoints, first.Endpoints) || len(second.Refused) != 0 {
-		t.Fatalf("second assignment = %#v, want %#v", second, first)
-	}
-}
-
-// Many more than sixty-four ids get distinct, stable numbers and survive a
-// second load; no capacity other than the 16-bit endpoint space applies.
-func TestStoreAssignsManyMoreThanSixtyFourStableNumbers(t *testing.T) {
-	var disk recorder
-	store := NewStore()
-	const count = 100
-	ids := make([]string, 0, count)
-	for index := 1; index <= count; index++ {
-		ids = append(ids, syntheticID(index))
-	}
-	first := store.Assign(ids, disk.save)
-	if len(first.Endpoints) != count || len(first.Refused) != 0 {
-		t.Fatalf("assigning %d ids = %d endpoints, refused %#v", count, len(first.Endpoints), first.Refused)
-	}
-	for index, id := range ids {
-		if first.Endpoints[id] != uint16(index+1) {
-			t.Fatalf("%s = %d, want %d", id, first.Endpoints[id], index+1)
-		}
-	}
-	reloaded, err := Load(disk.last(t))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	second := reloaded.Assign(ids, refuseSave(t))
-	if !reflect.DeepEqual(second.Endpoints, first.Endpoints) || len(second.Refused) != 0 {
-		t.Fatalf("second assignment = %#v, want %#v", second, first)
-	}
-}
-
-// With one number left and two new ids, the last legal number 0xFFFE is
-// assigned and saved, survives a load, and the extra id is refused with the
-// exhaustion reason and holds no number.
-func TestStoreAssignsTheLastLegalNumberAndRefusesPastIt(t *testing.T) {
-	var disk recorder
-	store := NewStore()
-	const lastLegal = 0xFFFE
-	for index := 1; index < lastLegal; index++ {
-		id := syntheticID(index)
-		store.byID[id] = uint16(index)
-		store.byNumber[uint16(index)] = id
-	}
-	if store.Len() != lastLegal-1 {
-		t.Fatalf("filled store = %d ids, want %d", store.Len(), lastLegal-1)
-	}
-	last, extra := syntheticID(lastLegal), syntheticID(lastLegal+1)
-	result := store.Assign([]string{extra, last}, disk.save)
-	if len(result.Endpoints) != 1 || result.Endpoints[last] != lastLegal {
-		t.Fatalf("endpoints = %#v, want %s at %d", result.Endpoints, last, lastLegal)
-	}
-	if reason := result.Refused[extra]; reason != ReasonExhausted || len(result.Refused) != 1 {
-		t.Fatalf("refused = %#v, want %s for %s", result.Refused, ReasonExhausted, extra)
-	}
-	if _, ok := store.Endpoint(extra); ok {
-		t.Fatal("refused id holds a number")
-	}
-	reloaded, err := Load(disk.last(t))
-	if err != nil {
-		t.Fatalf("Load of the saved document: %v", err)
-	}
-	if number, ok := reloaded.Endpoint(last); !ok || number != lastLegal {
-		t.Fatalf("reloaded %s = %d, %t; want %d", last, number, ok, lastLegal)
-	}
-	if _, ok := reloaded.Endpoint(extra); ok {
-		t.Fatal("refused id was saved")
 	}
 }
 
@@ -350,124 +234,6 @@ func TestMalformedExclusionListIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseExclusions([]byte(document)); err == nil {
 				t.Fatal("malformed exclusion list was accepted")
-			}
-		})
-	}
-}
-
-// Absence frees nothing: a resource that leaves and returns keeps its number,
-// and a number given once is never given to another id.
-func TestAbsentResourceKeepsItsNumberAndNoNumberIsReused(t *testing.T) {
-	var disk recorder
-	store := NewStore()
-	store.Assign([]string{resA, resB}, disk.save)
-	onlyB := store.Assign([]string{resB}, refuseSave(t))
-	if want := map[string]uint16{resB: 2}; !reflect.DeepEqual(onlyB.Endpoints, want) {
-		t.Fatalf("assignment without a = %#v", onlyB.Endpoints)
-	}
-	withC := store.Assign([]string{resC}, disk.save)
-	if want := map[string]uint16{resC: 3}; !reflect.DeepEqual(withC.Endpoints, want) {
-		t.Fatalf("a new id reused a number: %#v", withC.Endpoints)
-	}
-	reloaded, err := Load(disk.last(t))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	back := reloaded.Assign([]string{resA, resA}, refuseSave(t))
-	if want := map[string]uint16{resA: 1}; !reflect.DeepEqual(back.Endpoints, want) {
-		t.Fatalf("returning resource = %#v", back.Endpoints)
-	}
-}
-
-func TestStoreAssignsTheLowestFreeNumber(t *testing.T) {
-	store, err := Load([]byte(`{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":1},{"resource_id":"synthetic-resource-b","endpoint":3}]}`))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	var disk recorder
-	result := store.Assign([]string{resD, resC}, disk.save)
-	if want := map[string]uint16{resC: 2, resD: 4}; !reflect.DeepEqual(result.Endpoints, want) {
-		t.Fatalf("assignment = %#v, want %#v", result.Endpoints, want)
-	}
-	want := `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":1},{"resource_id":"synthetic-resource-c","endpoint":2},{"resource_id":"synthetic-resource-b","endpoint":3},{"resource_id":"synthetic-resource-d","endpoint":4}]}`
-	if got := string(disk.last(t)); got != want {
-		t.Fatalf("saved = %s, want %s", got, want)
-	}
-}
-
-func TestFailedSaveExposesNothingNew(t *testing.T) {
-	disk := recorder{}
-	store := NewStore()
-	store.Assign([]string{resA}, disk.save)
-	before := store.Document()
-	disk.fail = errors.New("synthetic save failure")
-	result := store.Assign([]string{resA, resB}, disk.save)
-	if want := map[string]uint16{resA: 1}; !reflect.DeepEqual(result.Endpoints, want) {
-		t.Fatalf("endpoints = %#v", result.Endpoints)
-	}
-	if want := map[string]string{resB: ReasonUnsaved}; !reflect.DeepEqual(result.Refused, want) {
-		t.Fatalf("refused = %#v", result.Refused)
-	}
-	if !bytes.Equal(store.Document(), before) {
-		t.Fatal("store changed after a failed save")
-	}
-	noSaver := store.Assign([]string{resB}, nil)
-	if want := map[string]string{resB: ReasonUnsaved}; !reflect.DeepEqual(noSaver.Refused, want) {
-		t.Fatalf("refused without a saver = %#v", noSaver.Refused)
-	}
-	disk.fail = nil
-	retry := store.Assign([]string{resB}, disk.save)
-	if want := map[string]uint16{resB: 2}; !reflect.DeepEqual(retry.Endpoints, want) {
-		t.Fatalf("retry = %#v", retry.Endpoints)
-	}
-}
-
-func TestStoreRefusesAMalformedID(t *testing.T) {
-	store := NewStore()
-	result := store.Assign([]string{"", " " + resA, resA + "\n"}, refuseSave(t))
-	if len(result.Endpoints) != 0 || len(result.Refused) != 3 {
-		t.Fatalf("assignment = %#v", result)
-	}
-	for id, reason := range result.Refused {
-		if reason != ReasonResourceID {
-			t.Fatalf("%q refused with %q", id, reason)
-		}
-	}
-	if store.Len() != 0 {
-		t.Fatal("a malformed id was stored")
-	}
-}
-
-func TestMalformedStoreDocumentIsRefused(t *testing.T) {
-	cases := map[string]string{
-		"empty document":    ``,
-		"not json":          `{not json`,
-		"not an object":     `[]`,
-		"no endpoints":      `{}`,
-		"null endpoints":    `{"endpoints":null}`,
-		"extra field":       `{"endpoints":[],"node":"x"}`,
-		"duplicate key":     `{"endpoints":[],"endpoints":[]}`,
-		"null record":       `{"endpoints":[null]}`,
-		"record extra":      `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":1,"element":"x"}]}`,
-		"record no id":      `{"endpoints":[{"endpoint":1}]}`,
-		"record no number":  `{"endpoints":[{"resource_id":"synthetic-resource-a"}]}`,
-		"record dup key":    `{"endpoints":[{"resource_id":"synthetic-resource-a","resource_id":"synthetic-resource-b","endpoint":1}]}`,
-		"empty id":          `{"endpoints":[{"resource_id":"","endpoint":1}]}`,
-		"padded id":         `{"endpoints":[{"resource_id":" synthetic-resource-a","endpoint":1}]}`,
-		"number zero":       `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":0}]}`,
-		"number too large":  `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":65535}]}`,
-		"number fraction":   `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":1.5}]}`,
-		"number as text":    `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":"1"}]}`,
-		"number as boolean": `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":true}]}`,
-		"duplicate id":      `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":1},{"resource_id":"synthetic-resource-a","endpoint":2}]}`,
-		"duplicate number":  `{"endpoints":[{"resource_id":"synthetic-resource-a","endpoint":1},{"resource_id":"synthetic-resource-b","endpoint":1}]}`,
-		"trailing data":     `{"endpoints":[]}{}`,
-	}
-	for name, document := range cases {
-		t.Run(name, func(t *testing.T) {
-			store, err := Load([]byte(document))
-			if err == nil || store != nil {
-				t.Fatalf("malformed document was accepted: %v", store)
 			}
 		})
 	}

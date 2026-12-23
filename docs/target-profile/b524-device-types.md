@@ -58,7 +58,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Evidence, identity and bounded coverage
@@ -263,10 +263,7 @@ These are reasoned synthetic review cases, not executed runtime tests:
 | A pump-active observation accompanies a closed zone valve | B07/B08/B10/B15 preserve each native owner and raw role. Neither observation alone establishes thermal action or a pump/valve endpoint. |
 | All sixteen bundles are filled and a sample build succeeds | T0 remains unresolved; no representable join, full inventory completion or production admission follows. |
 
-As recorded by the canonical inventories, the reviewed lock has no accepted
-runtime composition profile and admission fails closed before trusting caller
-metadata/build claims. This document changes no lock, SDK selection, readiness
-rule, interface or endpoint allocation. Future consumers must preserve detached
+This document changes no lock, SDK selection, interface or endpoint allocation. Future consumers must preserve detached
 native evidence, source epochs, partial last-known-good state, deterministic
 envelopes, eBUS MCP compatibility and GraphQL parity; unavailable observations
 must not become zero/false/fresh readings. No authorization gate is added before

@@ -136,13 +136,8 @@ records before exposure; absent/corrupt/conflicting state stays withheld. R=1
 means no hidden retry loop. The in-memory fixture proves no disk durability or
 cross-process recovery.
 
-Run a separate control through the actual [readiness evaluator](../../runtime/production_readiness.py)
-with an allocation spy. Admission is from the specification mapping and the pinned
-accepted composition profile, with the go-fabric module, release tag and checksum
-matching the lock. The committed lock has no profile pin, so the evaluator permits
-nothing and the spy is not called. A bench, hosted or fixture run is a recorded
-level and blocks nothing. A structural fake allocation counter cannot replace this
-evaluator-boundary control.
+A bench, hosted or fixture run is a recorded level and blocks nothing. A
+structural fake allocation counter shows only the isolation of this reference.
 
 ## Candidate factory validation matrix and execution order
 

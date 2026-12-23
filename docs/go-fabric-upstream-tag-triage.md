@@ -103,8 +103,7 @@ persist records or alter native evidence or partial last-known-good state.
 
 This procedure installs no schedule, workflow, network fetch, upstream submission,
 listener or live integration. It authorizes no deployment or device action.
-Production admission remains fail closed under the reviewed lock's absent
-accepted composition profile; triage cannot supply it. Native protocol facts
+Triage admits no endpoint. Native protocol facts
 still require their public native contract before semantic/target mapping.
 eBUS MCP compatibility, GraphQL parity, deterministic envelopes, G5 D1-D5/O8,
 and eeBUS output ownership in helianthus-eebusreg are unchanged. No new namespace

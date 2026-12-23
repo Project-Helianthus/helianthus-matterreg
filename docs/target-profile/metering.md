@@ -16,8 +16,7 @@ The reviewed public source locators are:
 - [M: SunSpec meter definitions](https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/sunspec_models_meter.go): `integerMeterSunSpecPoints`, `floatMeterSunSpecPoints`, `meterMandatoryPoints`, `meterFieldID`, `meterEventSymbols`.
 - [E: eeBUS raw typed values](https://github.com/Project-Helianthus/helianthus-eebusreg/blob/main/eebusraw/typed_value_v1.go): `NewTypedValueV1`, `DecodeTypedValueV1`, `canonicalTypedValueV1WithDepth`, `Value`, `Clone`, `ComputeHash`.
 - [L: reviewed SDK lock](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json): `sdk.data_model`, `sdk.blobs`, `target`, `accepted_runtime_composition_profile_sha256`.
-- [B: baseline and readiness description](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md): “Production gate” and “Hosted reproduction”.
-- [R: admission implementation](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py): `validate_composition`, `evaluate`.
+- [B: SDK baseline](https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md): “Adopted SDK” and “Hosted adapter job”.
 
 These main-branch links locate public files; they are not immutable evidence or
 proof that a remote page was checked online. Source claims below were reviewed
@@ -58,11 +57,10 @@ entry `T?` means device type / cluster / feature / attribute composition is
 review context. `TC?` adds the optional ActiveCurrent lock metadata as a
 candidate, without proving feature applicability or a source mapping.
 
-Every row has admission **Denied**: L pins no accepted composition-profile
-digest and R `evaluate` returns denial before trusting caller composition or
-build evidence. Representable data and passing SDK sample fixtures cannot
-change this decision. No currently composed Helianthus hardware is established
-by any row.
+**Denied** in an admission cell marks a row that this inventory does not admit.
+It names no check in the code: the bridge composes
+endpoints from the profiles of `targets/catalog`, behind the publication rule. No
+currently composed Helianthus hardware is established by any row.
 
 Every row carries shared gap **G**: evidenced Descriptor and Power Topology
 composition, non-unknown PowerMode, positive NumberOfMeasurementTypes, non-empty
@@ -180,12 +178,11 @@ semantic owner, not a reason to borrow a nearby element.
 | No element selected: native fact Unknown | eeBUS raw typed readings / eebusreg, E | Null, bool, string, safe signed integers; decimal/exponent JSON numbers and out-of-safe-range integers preserved as strings; Go floats rejected; unqualified | None evidenced; numeric text alone is not infrastructure quantity | T? | G; native measurement type, unit, phase, direction | RO representation | Supported raw representation; electrical projection withheld | Proven container rules; Unknown electrical interpretation | E `canonicalTypedValueV1WithDepth` |
 | No element selected: native fact Unknown | eeBUS raw structured readings / eebusreg, E | Bounded arrays/string-keyed objects, nested typed values; clone access and canonical hashing; unqualified | None evidenced; source association must accompany value | T? | G; source/feature/address association and public native contract | RO representation | Supported raw structure; no endpoint identity from value hash | Proven `Value`, `Clone`, `ComputeHash`; Unknown producer/publication | E named methods, `decodeTypedJSONTokenV1` |
 | No element selected: native fact Unknown | eeBUS unavailable/invalid raw input / eebusreg, E | Duplicate keys, invalid Unicode, excess bounds and unsupported values rejected; null is representable; unqualified | No missing-to-zero rule | T? | G; explicit missing/invalid/stale semantics | RO representation | Withheld on rejection; no fabricated fresh reading | Proven validation; Unknown downstream state transition | E `NewTypedValueV1`, `decodeTypedJSONV1WithDepth` |
-| Absent from the catalog | Electrical composition metadata / all source owners, S/M/E | Accuracy, enumerated measurement types/count, physical topology and target PowerMode not established by these views; unqualified | Text dimensions and units cannot supply these facts | T? | G in full | RO metadata | Unavailable in reviewed source slice; do not invent defaults | Proven evidence gap in these views; Unknown broader support | S metadata tables; M builders; E container; B “Production gate”; R `validate_composition` |
+| Absent from the catalog | Electrical composition metadata / all source owners, S/M/E | Accuracy, enumerated measurement types/count, physical topology and target PowerMode not established by these views; unqualified | Text dimensions and units cannot supply these facts | T? | G in full | RO metadata | Unavailable in reviewed source slice; do not invent defaults | Proven evidence gap in these views; Unknown broader support | S metadata tables; M builders; E container; these inventories’ gap **G** |
 
 ## Proposed projection rules and manual synthetic review
 
-Current behavior is limited to the source definitions and fail-closed admission
-cited above. No new interface, adapter, transition, endpoint or mutation is
+Current behavior is limited to the source definitions cited above. No new interface, adapter, transition, endpoint or mutation is
 implemented. The following are proposed acceptance conditions for later mapping
 work, manually reviewed here, not executed tests or native qualification:
 
@@ -197,7 +194,6 @@ work, manually reviewed here, not executed tests or native qualification:
 | Integer PF is 50 Pct | Candidate ratio 0.5 only after native convention is accepted; raw 50 in ratio field fails its range. Float unit PF needs separate evidence. | M unit declarations; S ratio bounds. No conversion code claimed. |
 | Two synthetic sources report the same raw value | Preserve distinct source associations; do not use E's value-only hash as physical identity. | E hashes canonical value only; full source envelope not supplied. |
 | A valid phase reading is followed by an invalid or absent reading for another phase | Proposed adapter retains native evidence and unaffected last-known-good facts, explicitly marking missing/stale state; it must not zero, erase, or refresh unrelated facts. | E rejects invalid containers; S/M do not define lifecycle. Downstream transition and envelope evidence remain Unknown, not current behavior proven here. |
-| A caller supplies complete-looking composition and successful build fields | Admission remains denied with the current lock; a permit falsifies the current boundary. | L null accepted profile pin; R `evaluate`. Manual source review only. |
 
 Later projections must preserve deterministic envelopes, phase, flow direction,
 signed power, energy unit and source identity, and keep MCP and GraphQL parity.
@@ -248,7 +244,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Electrical Sensor profile for grid connections

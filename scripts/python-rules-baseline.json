@@ -16,24 +16,6 @@
   "regenerate": "python3 scripts/check_python_rules.py --regenerate",
   "records": [
     {
-      "path": "runtime/adoption_baseline.py",
-      "rule": "C901",
-      "symbol": "evaluate_adoption_baseline",
-      "measured": 14
-    },
-    {
-      "path": "runtime/endpoint_selection.py",
-      "rule": "C901",
-      "symbol": "EndpointSelector.reconcile",
-      "measured": 17
-    },
-    {
-      "path": "runtime/endpoint_selection.py",
-      "rule": "C901",
-      "symbol": "_parse_ledger",
-      "measured": 16
-    },
-    {
       "path": "tools/validate_lock.py",
       "rule": "C901",
       "symbol": "_UsesScanner.run",

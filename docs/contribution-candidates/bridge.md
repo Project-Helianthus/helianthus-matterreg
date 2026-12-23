@@ -9,8 +9,7 @@ endpoints or establish Matter target semantics.
 The source contracts are the [Portal lifecycle](../PORTAL_ENDPOINT_LIFECYCLE.md)
 and [inventory completeness](../target-profile/inventory-completeness.md).
 The [validator](../../candidates/bridge/candidate.go) uses only the Go standard
-library. It does not depend on another contribution candidate or invoke the
-production readiness evaluator.
+library. It does not depend on another contribution candidate.
 
 ## Inputs and structural decision
 
@@ -101,9 +100,7 @@ These are separate from source confidence, native qualification, freshness,
 composition acceptance, production admission and physical acceptance. Missing
 evidence stays Unknown, never a default target or proof of impossibility.
 
-The [readiness boundary](../../runtime/production_readiness.py) is unchanged:
-the reviewed lock has no accepted composition-profile digest and denies
-production allocation. An issue-free candidate cannot override that boundary.
+A candidate admits no endpoint.
 No eBUS MCP or GraphQL interface changes occur, preserving their existing parity.
 No authorization gate is introduced before 0.9; any new authorization roadmap
 work remains a 0.11 subject. No transport matrix, runtime integration, native

@@ -60,7 +60,7 @@ def recorded_checksum(text: str, module: str, version: str) -> str | None:
 
 
 def pin_constant_reasons(lock: dict) -> list[str]:
-    """Shape of the optional roster and composition pins; the committed staging lock leaves both null."""
+    """Shape of the roster and composition pins; each is unset or well formed."""
     reasons: list[str] = []
     if type(lock["schema_version"]) is not int or lock["schema_version"] != 1:
         reasons.append("lock schema is unsupported")

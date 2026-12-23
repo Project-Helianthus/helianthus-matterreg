@@ -20,19 +20,18 @@ mapping with a stated falsifier. **Unknown** means missing source or locked-mode
 evidence. These labels are separate from native qualification, semantic
 representability, target-model evidence, and production admission.
 
-Every matrix row has production admission **denied**: the [lock][L] has
-`accepted_runtime_composition_profile_sha256: null`, and [runtime evaluate][P]
-returns denial before trusting caller composition or build metadata. No row
+**Denied** in a production admission cell marks a row that this inventory does
+not admit. It names no check in the code: the bridge composes
+endpoints from the profiles of `targets/catalog`, behind the publication rule. No row
 represents currently composed Helianthus hardware. Native version-scoped
 qualification predicates and code's `QualificationQualified` semantic annotation
 do not establish hardware, live-fabric, interoperability, or certification results.
 
-In the tables, **G** is the unresolved Electrical Sensor composition gap recorded
-by [SDK baseline, Production gate][B]: evidenced Descriptor and Power Topology
+In the tables, **G** is the unresolved Electrical Sensor composition gap
+recorded by these inventories: evidenced Descriptor and Power Topology
 composition, non-unknown `PowerMode`, positive `NumberOfMeasurementTypes`, non-empty
 fixed `Accuracy` matching that count, and an evidenced nullable `ActivePower`
-fact. This is the repository's documented readiness boundary; the complete adopted
-schema has not been inspected here. A nullable fact still needs evidence: absence
+fact. The complete adopted schema has not been inspected here. A nullable fact still needs evidence: absence
 cannot silently become an evidenced null. SDK sample Accuracy or PowerMode values
 are not Tesla device facts. No native payload or SemReg field name fills G.
 
@@ -105,8 +104,8 @@ or authentication/authorization check is proposed.
 
 | Key: catalog element (planes) | Provenance: family / driver owner and source | Native evidence / qualification | SemReg field / service | Target device / cluster / feature / attribute | Mandatory gaps | Direction | Status / loss or withholding | Proven / Hypothesis / Unknown | Production admission | Exact public evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `evse.ac.current` (energy) | Tesla Gen3 HSC / D, S | No typed current extraction demonstrated by supplied D; no hardware qualification | `evse.ac.current`, ampere / `evse.service.phase` | Electrical Sensor / Electrical Power Measurement / feature Unknown / optional ActiveCurrent, lock metadata above | G + phase identity, scale, null/freshness and feature reconciliation | Candidate passive read | Candidate; baseline's sole accepted mapping does not compose hardware | Proven definition and lock metadata; Hypothesis source extraction; Unknown full schema | Denied | [S: fields/services][S], [B: Production gate][B], [L: target][L], [D: TerminalBody][D] |
-| `evse.ac.active_power` (energy) | Tesla Gen3 HSC / D, S | No typed power extraction demonstrated; no hardware qualification | `evse.ac.active_power`, watt / phase | U; ActivePower named only by repository readiness contract | G + phase, sign, scale, nullable value evidence | Candidate passive read | Unavailable source promotion; no derived current × voltage power | Proven definition; Hypothesis future correspondence; Unknown target | Denied | [S: fields][S], [B: Production gate][B], [D: TerminalBody][D] |
+| `evse.ac.current` (energy) | Tesla Gen3 HSC / D, S | No typed current extraction demonstrated by supplied D; no hardware qualification | `evse.ac.current`, ampere / `evse.service.phase` | Electrical Sensor / Electrical Power Measurement / feature Unknown / optional ActiveCurrent, lock metadata above | G + phase identity, scale, null/freshness and feature reconciliation | Candidate passive read | Candidate; baseline's sole accepted mapping does not compose hardware | Proven definition and lock metadata; Hypothesis source extraction; Unknown full schema | Denied | [S: fields/services][S], [L: target][L], [D: TerminalBody][D] |
+| `evse.ac.active_power` (energy) | Tesla Gen3 HSC / D, S | No typed power extraction demonstrated; no hardware qualification | `evse.ac.active_power`, watt / phase | U; ActivePower named only by the recorded composition gap | G + phase, sign, scale, nullable value evidence | Candidate passive read | Unavailable source promotion; no derived current × voltage power | Proven definition; Hypothesis future correspondence; Unknown target | Denied | [S: fields][S], [D: TerminalBody][D] |
 | `evse.ac.voltage` (energy) | Tesla Gen3 HSC / D, S | No typed voltage extraction demonstrated; no hardware qualification | `evse.ac.voltage`, volt / phase | U/G | Phase/scale/conformance plus G | Candidate passive read | Unavailable source promotion | Proven definition; Hypothesis future correspondence; Unknown target | Denied | [S: fields/services][S], [R: What this contract does not claim][R] |
 | `evse.ac.frequency` (energy) | Tesla Gen3 HSC / D, S | No typed frequency extraction demonstrated; no hardware qualification | `evse.ac.frequency`, hertz / EVSE | U/G | Scope/scale/conformance plus G | Candidate passive read | Unavailable source promotion | Proven definition; Hypothesis future correspondence; Unknown target | Denied | [S: fields/services][S], [R: What this contract does not claim][R] |
 | `evse.energy.lifetime` (energy) | Tesla Gen3 HSC / D, S | Lifetime body native only; no session derivation or hardware qualification | `evse.energy.lifetime`, kilowatt-hour / meter | U/G | Counter scope/reset/scale and target energy model plus G | Candidate passive read | Withheld; native body is not typed energy | Proven definition; Hypothesis lifetime correspondence; Unknown target | Denied | [S: fields/services][S], [R: Operations in scope][R] |
@@ -144,7 +143,7 @@ does not verify every executor implementation behind that record.
 
 | Candidate / case | Required interpretation and concrete falsifier | Current basis |
 | --- | --- | --- |
-| Current → ActiveCurrent | Proposed only after native phase/unit/scale and locked feature/null rules agree. Falsified by mapping a configured limit or untyped vitals body as measured current, or by a locked feature rule that the source cannot satisfy. | S fields; D TerminalBody; L target; B Production gate |
+| Current → ActiveCurrent | Proposed only after native phase/unit/scale and locked feature/null rules agree. Falsified by mapping a configured limit or untyped vitals body as measured current, or by a locked feature rule that the source cannot satisfy. | S fields; D TerminalBody; L target |
 | Active power, voltage, frequency candidates | Independently establish signed power in watts, phase voltage in volts, EVSE frequency in hertz. Falsified respectively by unsupported sign/derived power, mismatched phase identity/scale, or incompatible frequency scope/unit; any incompatible locked attribute rule also falsifies. | S fields/services; R native-only boundary |
 | Lifetime/session energy candidates | Need meter reset/scale and session identity/boundaries respectively. Falsified by counter reset treated as consumption, or by lifetime subtraction without a session contract; incompatible locked energy conformance also falsifies. | S fields/services; R native-only boundary |
 | Configured/allocated limit candidates | Preserve EVSE versus connector scope and timeout. Falsified by either becoming ActiveCurrent, by conflating persistent settings with provisional allocation, or by target command/attribute semantics that cannot preserve their distinctions. | Q batch/provisional; C outcomes |
@@ -154,7 +153,7 @@ does not verify every executor implementation behind that record.
 | Synthetic ACK followed by failed readback | Retain ACK, report timeout or indeterminate with phase details; allocated current cannot be fabricated. Error terminal after ACK does not prove mutation rejection. | C Outcomes and confirmation limits |
 | Synthetic inhibited/expired provisional record alongside retained persistent settings | Withhold allocated fact with reason while preserving separately evidenced configured fact and native evidence; never reset both to zero. | Q batch/provisional/public current |
 | Synthetic failed acquisition after earlier ACK, then successor epoch | Preserve per-operation last-known-good until retention expires, but never call an earlier epoch current; non-ACK body is not a value. | D retainLocked/Retained/TerminalBody; R Freshness and retention |
-| Synthetic SDK sample reads ActiveCurrent successfully | Establishes only sample behavior; copying sample Accuracy/PowerMode or admitting a production endpoint falsifies this inventory's boundary. | B Hosted reproduction/Production gate; P evaluate |
+| Synthetic SDK sample reads ActiveCurrent successfully | Establishes only sample behavior; copying sample Accuracy/PowerMode as Helianthus facts falsifies this inventory's boundary. | B Hosted adapter job |
 
 Q's existing deterministic evaluated tuple (`Snapshot`, `Evaluation`,
 `Selections`, `Projection`) and native evidence references remain the passive
@@ -205,7 +204,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Energy EVSE profile
@@ -289,7 +288,6 @@ The evidence is synthetic; no hardware run is recorded.
 
 [L]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json
 [B]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md
-[P]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py
 [S]: https://github.com/Project-Helianthus/helianthus-semreg/blob/main/semreg/v1/packs/evse/definitions.go
 [D]: https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/tesla_gen3_read_acquisition.go
 [R]: https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/main/protocols/tesla/gen3-read-acquisition-v1.md

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The README and the SDK page describe the present bridge: its device types,
+  what a controller changes, commissioning, the pinned lock and the arm64 and
+  armv7 builds. The Go packages `feedv1`, `libraryhost` and `projection` of the
+  removed gateway feed and the unused endpoint store of `publication`, with its
+  reasons `ReasonExhausted` and `ReasonUnsaved`, are gone. So are the Python
+  admission check, the proposal parser and the endpoint selector that called it.
+  The checks of the module pin, of the profile pin and of the exclusion list
+  stay. The bridge's endpoints and their numbers do not change.
+
 - A controller reads how long a battery pack lasts and when it is full, the
   harmonic currents and harmonic phase angles of each phase of a grid connection,
   and the efficiency of the vehicle of a charger, in the units of Matter:

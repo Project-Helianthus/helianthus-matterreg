@@ -1,1 +1,1 @@
-"""Fail-closed, offline readiness primitives for the Matter binding."""
+"""The publication rule of the Matter binding, in Python."""

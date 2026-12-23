@@ -35,11 +35,8 @@ Bridged Node revision 3 have reported source presence. Their old complete
 identities were not inspected, so comparisons stay Unknown. Neither a matching
 revision nor a similarly named field proves semantic equivalence.
 
-The sole accepted mapping remains `evse.ac.current`; optional ActiveCurrent
-cannot provide Descriptor and Power Topology composition, PowerMode,
-NumberOfMeasurementTypes, non-empty matching Accuracy or an evidenced nullable
-ActivePower fact. No accepted production composition-profile digest is pinned,
-so admission remains denied regardless of caller metadata or build success.
+This ledger admits no endpoint: the bridge composes
+endpoints from the profiles of `targets/catalog`, behind the publication rule.
 Native evidence and partial last-known-good state remain intact; eBUS MCP
 compatibility and GraphQL parity are unchanged. No live operation, device access,
 commissioning, fabric join or deployment is authorized. Inventory review adds

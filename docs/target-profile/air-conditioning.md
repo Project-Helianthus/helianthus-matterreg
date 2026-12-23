@@ -32,11 +32,11 @@ Each row keeps four independent axes:
   their IDs, revisions, types, scaling, nullability and mandatory composition
   are **Unknown** for these elements in the adopted normative corpus. Suggested search terms
   below are reconciliation work, not target-support claims.
-- **A0** in every admission cell means production allocation is denied. The
-  reviewed lock has `accepted_runtime_composition_profile_sha256: null`;
-  [runtime `evaluate`][admission] denies before trusting caller composition or
-  build evidence. No row changes that boundary or proves qualification,
-  interoperability, certification, fabric readiness or hardware acceptance.
+- **A0** in every admission cell marks a row that this inventory does not
+  admit. It names no check in the code: the bridge composes
+  endpoints from the profiles of `targets/catalog`, behind the publication rule. No row
+  proves qualification, interoperability, certification, fabric readiness or
+  hardware acceptance.
 
 `R` means observation toward a possible output binding; `W withheld` means a
 possible command vocabulary exists but no command is offered here. All SemReg
@@ -189,7 +189,7 @@ Descriptor and Power Topology composition, PowerMode, NumberOfMeasurementTypes,
 non-empty matching Accuracy and evidenced nullable ActivePower remain unresolved
 for the electrical route. No full normative corpus, Linux arm64 build, accepted
 production profile, conformance, certification or interoperability is established.
-Production admission remains denied. Native evidence and partial last-known-good
+Native evidence and partial last-known-good
 state, eBUS MCP compatibility and GraphQL parity remain unchanged.
 
 ## Public evidence locators
@@ -202,7 +202,6 @@ claim within these files; line locators reflect the inspected source views.
 [parent]: https://github.com/Project-Helianthus/helianthus-matterreg/issues/8
 [lock]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/sdk/matter-sdk.lock.json
 [baseline]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/docs/SDK_BASELINE.md
-[admission]: https://github.com/Project-Helianthus/helianthus-matterreg/blob/main/runtime/production_readiness.py#L166-L180
 [thermal]: https://github.com/Project-Helianthus/helianthus-semreg/blob/main/semreg/v1/packs/thermal/definitions.go#L37-L82
 [mapping]: https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/architecture/b524-semantic-mapping.md
 [system-map]: https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/architecture/b524-semantic-mapping.md#L17-L41
