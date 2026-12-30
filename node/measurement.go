@@ -120,17 +120,20 @@ func measuredRow(part composition.PartSpec) (composition.AttributeRow, bool) {
 	return composition.AttributeRow{}, false
 }
 
-// observations returns the facts of a resource without the declared candidates of
-// those that feed a Measured part. A document states such a value and no device
-// observed it, whatever its assertion, so it is no measurement. The fact stays
-// published and keeps its conflicts.
-func observations(profile composition.Profile, own []graph.LensFact) []graph.LensFact {
+// observations returns the facts of a resource as its rows read them. For a row of a
+// Measured part it leaves out every fact that has not the resource as its one
+// dimension, so that every reader of the row takes the same fact, and the declared
+// candidates of the others. A document states such a value and no device observed
+// it, whatever its assertion, so it is no measurement. The facts stay published, and
+// one that is read keeps its conflicts.
+func observations(profile composition.Profile, resource string, own []graph.LensFact) []graph.LensFact {
 	own = slices.Clone(own)
 	for _, part := range profile.Parts {
 		row, ok := measuredRow(part)
 		if !ok {
 			continue
 		}
+		own = slices.DeleteFunc(own, func(fact graph.LensFact) bool { return rowKey(row, fact.Key) && !solelyOf(fact.Key, resource) })
 		for i := range own {
 			if rowKey(row, own[i].Key) {
 				own[i].Candidates = slices.DeleteFunc(slices.Clone(own[i].Candidates), func(c semreg.FactCandidate) bool { return c.Origin.Kind == semreg.OriginDeclared })
@@ -228,7 +231,7 @@ func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow
 		}
 		return measurementUsable, value, sourcePath{}, nil
 	}
-	own := slices.DeleteFunc(matching(row, r.facts.own), func(fact graph.LensFact) bool { return !solelyOf(fact.Key, r.ID) })
+	own := matching(row, r.facts.own)
 	state, candidate := measured(own, last)
 	switch state {
 	case measurementUsable:

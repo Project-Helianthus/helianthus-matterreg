@@ -2287,22 +2287,29 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 		"outside the type": func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("60083", -2, "unit.kelvin") },
 		"another unit":     func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("50", 0, "unit.watt") },
 	} {
-		report := h.change(func(h *house) {
-			h.flow("generator-a", 6000)
-			h.editFlow("generator-a", edit)
-			h.flow("generator-b", 6000)
-			h.editFlow("generator-b", edit)
-		})
-		if len(report.Values) != 2 || report.Values[0].Element != flowTemperature || report.Values[0].ResourceID == report.Values[1].ResourceID {
-			t.Errorf("%s: reported %+v", name, report.Values)
+		// A usable value with a further dimension is not the flow of the generator and
+		// changes nothing in the report of the flow.
+		for _, lookalike := range []*semreg.Value{nil, celsius(5000)} {
+			name := fmt.Sprintf("%s, lookalike %t", name, lookalike != nil)
+			report := h.change(func(h *house) {
+				h.flow("generator-a", 6000)
+				h.editFlow("generator-a", edit)
+				h.flow("generator-b", 6000)
+				h.editFlow("generator-b", edit)
+				h.set("generator-a", flowTemperature, lookalike, "thermal.dimension.period", "day")
+				h.set("generator-b", flowTemperature, lookalike, "thermal.dimension.period", "day")
+			})
+			if len(report.Values) != 2 || report.Values[0].Element != flowTemperature || report.Values[0].ResourceID == report.Values[1].ResourceID {
+				t.Errorf("%s: reported %+v", name, report.Values)
+			}
+			if h.serves("generator-b") || len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-b" {
+				t.Errorf("%s began a measurement: %+v", name, report.Refused)
+			}
+			if h.part("generator-a", heatpump.RoleFlowTemperature) != sensor {
+				t.Fatalf("%s moved the sensor", name)
+			}
+			h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
 		}
-		if h.serves("generator-b") || len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-b" {
-			t.Errorf("%s began a measurement: %+v", name, report.Refused)
-		}
-		if h.part("generator-a", heatpump.RoleFlowTemperature) != sensor {
-			t.Fatalf("%s moved the sensor", name)
-		}
-		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
 	}
 	h.change(func(h *house) { h.flow("generator-a", 4700) })
 	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4700)})

@@ -408,7 +408,7 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 		sort.Strings(resource.Contained)
 		if profiled {
 			resource.profile = &e.profile
-			resource.facts = facts{own: observations(e.profile, own[id]), contained: contained[id], zone: zonesOf(id, site), via: e.via, parts: e.parts}
+			resource.facts = facts{own: observations(e.profile, id, own[id]), contained: contained[id], zone: zonesOf(id, site), via: e.via, parts: e.parts}
 			resource.facts.collect(&resource, e.profile)
 		}
 		out = append(out, resource)

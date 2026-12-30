@@ -213,7 +213,9 @@ func TestTheLastPathDecidesAWithdrawal(t *testing.T) {
 // with the generator's identity; each case changes one member or takes a fact of
 // another meaning. Mutations caught, by member: PackID, PackVersion, the element or
 // the dimension not compared in rowKey, the dimension's value not compared or a
-// further dimension admitted in solelyOf, and the facts of every subject read.
+// further dimension admitted in solelyOf, and the facts of every subject read. A
+// substitute also hides no refusal of the generator's own flow and is not refused in
+// its place; the mutation caught is a substitute left among the facts of the row.
 func TestOnlyTheGeneratorsOwnFlowFeedsItsSensor(t *testing.T) {
 	bridge := &Bridge{profiles: shippedProfiles(t)}
 	row := shippedFlowRow(t)
@@ -234,13 +236,14 @@ func TestOnlyTheGeneratorsOwnFlowFeedsItsSensor(t *testing.T) {
 			for _, element := range r.Elements {
 				admitted[element] = struct{}{}
 			}
-			r.measure(*r.profile, admitted, func(string) presence { return presence{} }, nil)
+			r.ValueRefusals = append(r.ValueRefusals, r.measure(*r.profile, admitted, func(string) presence { return presence{} }, nil)...)
 			return r
 		}
 		t.Fatal("generator-a is not read")
 		return Resource{}
 	}
 	own, foreign := flowFact("generator-a", "31815"), flowFact("generator-a", "33315")
+	outside := flowFact("generator-a", "60083")
 	foreign.Subject = "generator-b"
 	if r := read(own); !r.measured[heatpump.RoleFlowTemperature].there || r.Values[selector].Value != int64(4500) {
 		t.Fatalf("the generator's own flow gives %+v, %v", r.Values[selector], r.measured)
@@ -278,6 +281,16 @@ func TestOnlyTheGeneratorsOwnFlowFeedsItsSensor(t *testing.T) {
 		if r := read(substitute, own); !r.measured[heatpump.RoleFlowTemperature].there || r.Values[selector].Value != int64(4500) {
 			t.Errorf("%s beside the generator's own flow gives %+v", name, r.Values[selector])
 		}
+		if r := read(substitute, outside); r.measured[heatpump.RoleFlowTemperature].there || len(r.ValueRefusals) != 1 || r.ValueRefusals[0].Element != flowElement {
+			t.Errorf("%s beside the generator's own flow outside the type: refused %+v", name, r.ValueRefusals)
+		}
+	}
+	outside.Key.Dimensions = append(outside.Key.Dimensions, semreg.Dimension{ID: "thermal.dimension.period", Value: plainText("day")})
+	if r := read(outside, own); len(r.ValueRefusals) != 0 || r.Values[selector].Value != int64(4500) {
+		t.Errorf("a substitute outside the type beside the generator's own flow: %+v, refused %+v", r.Values[selector], r.ValueRefusals)
+	}
+	if r := read(outside); len(r.ValueRefusals) != 0 {
+		t.Errorf("a substitute outside the type is refused as the generator's own flow: %+v", r.ValueRefusals)
 	}
 }
 
