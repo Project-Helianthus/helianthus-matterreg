@@ -439,12 +439,15 @@ func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) 
 	return b.planFrom(r, admitted, b.lastOf(r), report)
 }
 
-// lastOf returns the values the endpoint of the resource served last.
+// lastOf returns the values the endpoint of the resource served last. A resource
+// with Measured parts takes none from the endpoint of another asset: they tell which
+// of its other parts are there.
 func (b *Bridge) lastOf(r Resource) map[Selector]any {
-	if mounted, ok := b.mounted[r.ID]; ok && mounted.resource.Kind == r.Kind {
-		return mounted.applied
+	mounted, ok := b.mounted[r.ID]
+	if !ok || mounted.resource.Kind != r.Kind || len(r.measured) > 0 && mounted.resource.asset != r.asset {
+		return nil
 	}
-	return nil
+	return mounted.applied
 }
 
 // profileOf returns the profile of the resource, with its repeated parts where it

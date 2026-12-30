@@ -741,35 +741,57 @@ func TestAnotherAssetTakesNoValueOfTheMeasurement(t *testing.T) {
 
 // TestAnotherAssetTakesNoPartOfTheGenerator does the same for two cuts with a
 // generator-a that has its power beside its flow. The other generator has its flow
-// alone; the first one comes back with a stale power and keeps its electrical parts.
-// Mutation caught: the parts of one asset read from the endpoint of another.
+// alone, or beside it a power that is stale from the first; the first one comes back
+// with a stale power and keeps its electrical parts. Mutations caught: the parts of
+// one asset read from the endpoint of another, and a stale power that brings parts
+// because the endpoint of another asset served them.
 func TestAnotherAssetTakesNoPartOfTheGenerator(t *testing.T) {
 	t.Parallel()
-	s := startFlowSite(t)
-	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
-	s.site.commit(t, power, func(b *semreg.PublicationBatch) {
-		power.bind(b, "generator-a")
-		b.FactUpserts = append(b.FactUpserts, s.site.observe(power, "generator-a", "thermal.measurement.electrical_power", quantityOf("500", 0, "unit.watt")))
-	})
-	s.refresh()
-	parts := s.parts(s.root)
-	if len(parts) != 3 {
-		t.Fatalf("parts %v, want 3", parts)
-	}
-	for range 2 {
-		s.site.omit(t, graph.CutPartial, s.site.twin(5200))
-		s.refresh()
-		s.there(t, int64(5200))
-		if got := s.parts(s.root); !slices.Equal(got, []uint16{s.sensor}) {
-			t.Errorf("parts %v, want the sensor alone", got)
-		}
-	}
-	s.site.now += 200
-	s.replace(t, 4600)
-	s.refresh()
-	s.there(t, int64(4600))
-	if got := s.parts(s.root); !slices.Equal(got, parts) {
-		t.Errorf("parts %v, want %v", got, parts)
+	for name, stale := range map[string]bool{"its flow alone": false, "a stale power beside its flow": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startFlowSite(t)
+			power := path{"source:p", "epoch:p1", "1", "binding:p1"}
+			s.site.commit(t, power, func(b *semreg.PublicationBatch) {
+				power.bind(b, "generator-a")
+				b.FactUpserts = append(b.FactUpserts, s.site.observe(power, "generator-a", "thermal.measurement.electrical_power", quantityOf("500", 0, "unit.watt")))
+			})
+			s.refresh()
+			parts := s.parts(s.root)
+			if len(parts) != 3 {
+				t.Fatalf("parts %v, want 3", parts)
+			}
+			fill := []func(path, *semreg.PublicationBatch){s.site.twin(5200)}
+			if stale {
+				received := s.site.clock()
+				s.site.now += 200
+				fill = slices.Insert(fill, 0, func(on path, b *semreg.PublicationBatch) {
+					candidate := s.site.observe(on, "generator-a", "thermal.measurement.electrical_power", quantityOf("700", 0, "unit.watt"))
+					candidate.Times.ReceiptMonotonic = received
+					b.FactUpserts = append(b.FactUpserts, candidate)
+				})
+			}
+			for range 2 {
+				s.site.omit(t, graph.CutPartial, fill...)
+				report := s.refresh()
+				s.there(t, int64(5200))
+				if got := s.parts(s.root); !slices.Equal(got, []uint16{s.sensor}) {
+					t.Errorf("parts %v, want the sensor alone", got)
+				}
+				for _, reported := range report.Endpoints {
+					if reported.ResourceIDs[0] == "generator-a" && slices.Contains(reported.Elements, "thermal.measurement.electrical_power") != stale {
+						t.Errorf("elements %v, want the power there: %v", reported.Elements, stale)
+					}
+				}
+			}
+			s.site.now += 200
+			s.replace(t, 4600)
+			s.refresh()
+			s.there(t, int64(4600))
+			if got := s.parts(s.root); !slices.Equal(got, parts) {
+				t.Errorf("parts %v, want %v", got, parts)
+			}
+		})
 	}
 }
 
