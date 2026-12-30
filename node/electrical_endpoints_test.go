@@ -859,6 +859,7 @@ func TestTheFourPowersCarryTheSignTheTargetStates(t *testing.T) {
 // sign rule, which keeps the value; a rule that reaches the values of another
 // element.
 func TestAPowerWithoutAStatedDirectionIsNull(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, exchanging)
 	values := signedValues()
 	elements := map[string]int{}

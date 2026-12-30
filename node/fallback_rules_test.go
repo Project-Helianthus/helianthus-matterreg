@@ -270,6 +270,7 @@ func TestTheFaultStateOfAChargerFollowsItsFaultAndItsState(t *testing.T) {
 // part that stays on the value served last; a device that goes away or changes
 // its number with its part.
 func TestTheEnergyPartNeedsEveryEnergyValue(t *testing.T) {
+	t.Parallel()
 	for _, device := range []struct {
 		name, id, kind, role string
 		furnish              func(*plant)
@@ -278,6 +279,7 @@ func TestTheEnergyPartNeedsEveryEnergyValue(t *testing.T) {
 		{"charger", chargerID, "evse", evse.RoleDeviceEnergyMgmt, func(p *plant) { p.bareCharger(chargerID) }},
 	} {
 		t.Run(device.name, func(t *testing.T) {
+			t.Parallel()
 			values := energyValues(device.kind)
 			if len(values) != energyValueCount {
 				t.Fatalf("%d values", len(values))

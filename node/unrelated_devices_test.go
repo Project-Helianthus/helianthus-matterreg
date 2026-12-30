@@ -244,6 +244,7 @@ func TestAPackBehindAnInverterAndTheInverterAreBothDevices(t *testing.T) {
 // read from an unrelated device, which leaves the pump without its capacity and
 // its nameplate.
 func TestEveryDevicePublishedWithoutARelationHasItsValuesAndStates(t *testing.T) {
+	t.Parallel()
 	s := startCaptured(t, loose)
 	report := s.bridge.Report()
 	if !slices.Equal(endpointIDs(report), looseIDs) {

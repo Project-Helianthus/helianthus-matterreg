@@ -2105,6 +2105,7 @@ func (h *heating) serves(id string) bool {
 // generator that publishes nothing else and of one with electrical and energy
 // values, and reads the whole Temperature Sensor of each.
 func TestTheMeasuredFlowOfAGeneratorReachesTheController(t *testing.T) {
+	t.Parallel()
 	h := startHeating(t, func(h *house) {
 		h.flow("generator-b", 4500)
 		h.generator("generator-a")
@@ -2169,6 +2170,7 @@ func TestTheMeasuredFlowOfAGeneratorReachesTheController(t *testing.T) {
 // part, a withdrawal that leaves it, a number that moves and a state shared
 // between generators.
 func TestTheFlowSensorsOfTwoGeneratorsThroughTheirLife(t *testing.T) {
+	t.Parallel()
 	h := startHeating(t, func(h *house) {
 		h.flow("generator-a", 4500)
 		h.flow("generator-b", 4500)
@@ -2261,6 +2263,7 @@ func TestTheFlowSensorsOfTwoGeneratorsThroughTheirLife(t *testing.T) {
 // TestARefusedFlowChangesNothing gives a generator inputs that tell neither a
 // value nor its absence. They leave the value, are reported, and bring no part.
 func TestARefusedFlowChangesNothing(t *testing.T) {
+	t.Parallel()
 	conflict := func(f *graph.LensFact) { f.Conflicts = []semreg.Conflict{{State: semreg.ConflictOpen}} }
 	h := startHeating(t, func(h *house) { h.flow("generator-a", 4500) })
 	sensor := h.part("generator-a", heatpump.RoleFlowTemperature)
@@ -2320,6 +2323,7 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 // leave the value of one that is there. Mutations caught: a given value taken as
 // usable before its conversion, and one held to its integer type alone.
 func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
+	t.Parallel()
 	h := startHeating(t, func(*house) {})
 	generator := func(id string, value any) node.Resource {
 		return node.Resource{
@@ -2340,7 +2344,7 @@ func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 	}
 	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)
 	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
-	for _, value := range []any{40000, -32769, -27316, "-27316", "warm"} {
+	for _, value := range []any{40000, -32769, -27316, int16(-27316), "-27316", "warm"} {
 		report := apply(generator("generator-a", value), generator("generator-b", value))
 		if len(report.Values) != 2 || report.Values[0].ResourceID != "generator-a" || report.Values[1].ResourceID != "generator-b" ||
 			report.Values[0].Element != flowTemperature || report.Values[1].Element != flowTemperature {
@@ -2366,6 +2370,7 @@ func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 // taken as a missing value, one read only where a value is given, one reported twice
 // and the refusal of another element taken as one of the flow.
 func TestARefusalHandedToApplyKeepsTheLastFlow(t *testing.T) {
+	t.Parallel()
 	const power = "thermal.measurement.electrical_power"
 	h := startHeating(t, func(*house) {})
 	generator := func(id string, value any, refused ...string) node.Resource {
@@ -2416,6 +2421,7 @@ func TestARefusalHandedToApplyKeepsTheLastFlow(t *testing.T) {
 // stale from the first that brings them, and one that takes them away when it
 // becomes stale. The rule leaves a generator that never had a flow as it was.
 func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
+	t.Parallel()
 	const kind, power = "energy.esa.type", "thermal.measurement.electrical_power"
 	h := startHeating(t, func(h *house) { h.flow("generator-a", 4500) })
 	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)

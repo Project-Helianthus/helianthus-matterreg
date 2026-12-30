@@ -226,6 +226,8 @@ func (p *published) omit(t *testing.T, completeness graph.Completeness) {
 
 // flowSite is a bridge over a plant of the kernel with generator-a and
 // generator-b. Each has a flow temperature of 45.00 on a source of its own.
+// A site has its own kernel, cut store, node store, in-memory network and clock, so
+// tests with a site each run in parallel. The steps on one site keep their order.
 type flowSite struct {
 	*heating
 	site         *published
@@ -337,6 +339,7 @@ func (s *flowSite) other(t *testing.T, root, sensor uint16) {
 // the reverse; an end of an earlier path that ends its successor; an end that takes
 // the other generator.
 func TestTheEndOfTheSourcePathEndsTheMeasurement(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
 	for _, step := range []struct {
@@ -394,6 +397,7 @@ func TestTheEndOfTheSourcePathEndsTheMeasurement(t *testing.T) {
 // removes the endpoint or another part, and an end of the source of the power that
 // ends the flow.
 func TestTheEndOfTheSourcePathLeavesTheIndependentParts(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
 	watts := func(on path, coefficient string) func(*semreg.PublicationBatch) {
@@ -448,6 +452,7 @@ func TestTheEndOfTheSourcePathLeavesTheIndependentParts(t *testing.T) {
 // Source and an Electrical Sensor without a reading, at once or one cut later, and
 // a power that does not bring them.
 func TestTheEndOfTheFlowBringsNoOtherPart(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
 	s.site.commit(t, power, func(b *semreg.PublicationBatch) {
@@ -488,6 +493,7 @@ func TestTheEndOfTheFlowBringsNoOtherPart(t *testing.T) {
 // it tells nothing of, a complete one that does not, and an end of the path that is
 // not read when the asset is back.
 func TestACutWithoutTheAssetKeepsTheMeasurement(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
 	back := func() { s.site.commit(t, s.on, func(*semreg.PublicationBatch) {}) }
@@ -533,8 +539,10 @@ func TestACutWithoutTheAssetKeepsTheMeasurement(t *testing.T) {
 // from the first still brings none. Mutations caught: parts that a partial cut takes
 // away, and a stale power that such a cut turns into one that brings them.
 func TestAStalePowerStaysThroughACutWithoutTheAsset(t *testing.T) {
+	t.Parallel()
 	for name, had := range map[string]bool{"after a value": true, "stale from the first": false} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := startFlowSite(t)
 			power := path{"source:p", "epoch:p1", "1", "binding:p1"}
 			s.site.commit(t, power, func(b *semreg.PublicationBatch) {
@@ -578,6 +586,7 @@ func TestAStalePowerStaysThroughACutWithoutTheAsset(t *testing.T) {
 // stays current. The evaluations are those of SemReg. Mutation caught: a sample
 // that is stale or expired taken as the end of its path.
 func TestAnEvaluatedLossIsNoEndOfThePath(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	for name, age := range map[string]int{"stale": 200, "expired": 2000} {
 		s.site.now += age
@@ -598,8 +607,10 @@ func TestAnEvaluatedLossIsNoEndOfThePath(t *testing.T) {
 // evaluates it as stale or expired there is no value. Mutation caught: an old sample
 // that is not valid taken as a fresh refusal, which keeps the previous value.
 func TestASuspectSampleHoldsTheValueUntilItExpires(t *testing.T) {
+	t.Parallel()
 	for name, age := range map[string]int{"stale": 200, "expired": 2000} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := startFlowSite(t)
 			last := s.flow
 			s.sample(t, s.on, 5200, func(b *semreg.PublicationBatch) {
@@ -626,6 +637,7 @@ func TestASuspectSampleHoldsTheValueUntilItExpires(t *testing.T) {
 // suspect one. Mutations caught: a last value that goes with the endpoint, and one
 // kept past a cut that had no value.
 func TestARefusedReturnKeepsTheLastValue(t *testing.T) {
+	t.Parallel()
 	for name, refuse := range map[string]func(*testing.T, *flowSite){
 		"conflicted": func(t *testing.T, s *flowSite) { s.sample(t, s.on, 5200) },
 		"suspect": func(t *testing.T, s *flowSite) {
@@ -637,6 +649,7 @@ func TestARefusedReturnKeepsTheLastValue(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := startFlowSite(t)
 			s.site.omit(t, graph.CutPartial)
 			s.refresh()
@@ -651,6 +664,7 @@ func TestARefusedReturnKeepsTheLastValue(t *testing.T) {
 		})
 	}
 	t.Run("after a cut without a value", func(t *testing.T) {
+		t.Parallel()
 		s := startFlowSite(t)
 		s.lose(t)
 		s.refresh()
@@ -666,6 +680,7 @@ func TestARefusedReturnKeepsTheLastValue(t *testing.T) {
 // TestAFailedCutEndsNothing gives the bridge a cut that states the end of the path
 // and cannot be admitted. Mutation caught: an end read before the cut is admitted.
 func TestAFailedCutEndsNothing(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	s.site.commit(t, s.next("epoch:a1", "2"), func(b *semreg.PublicationBatch) { b.GenerationFences = append(b.GenerationFences, s.on.fence()) })
 	unread := errors.New("the lens cannot be read")
@@ -689,6 +704,7 @@ func TestAFailedCutEndsNothing(t *testing.T) {
 // brings no endpoint, and is no value of a measurement that has begun. Mutation
 // caught: a reading served without its qualification.
 func TestACandidateFlowIsNotServed(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	unqualified := func(b *semreg.PublicationBatch) {
 		b.FactUpserts[0].Quality.Qualification = semreg.QualificationCandidate
@@ -725,6 +741,7 @@ func certified(candidate *semreg.FactCandidate) {
 // served as the measurement, one that makes the observed value ambiguous, one that
 // keeps the part past the end of its path and one that begins a measurement.
 func TestADeclaredFlowIsNotServed(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
 	var declared semreg.CandidateID
@@ -768,6 +785,7 @@ func TestADeclaredFlowIsNotServed(t *testing.T) {
 // value, so the lens makes each one withdrawn. Mutations caught: a withdrawal of
 // any path that ends the part, and one of its own path that does not.
 func TestAWithdrawalOnAnotherPathEndsNothing(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	own, other := s.on, path{"source:c", "epoch:c1", "1", "binding:c1"}
 	withdraw := func(on path, further ...func(*semreg.PublicationBatch)) {
@@ -791,6 +809,7 @@ func TestAWithdrawalOnAnotherPathEndsNothing(t *testing.T) {
 // generator-a on the path that gave its value, while another path has only an
 // expired sample. Mutation caught: an end that every candidate has to state.
 func TestAnExpiredSampleOfAnotherPathPreventsNoWithdrawal(t *testing.T) {
+	t.Parallel()
 	s := startFlowSite(t)
 	own, other := s.on, path{"source:c", "epoch:c1", "1", "binding:c1"}
 	first := s.flow
