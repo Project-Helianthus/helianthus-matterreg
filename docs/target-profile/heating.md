@@ -334,10 +334,16 @@ subject has no `device_energy_management` part.
 
 **Requirement not met.** The device type requires a Device Energy Management
 part. A heat pump that does not publish every `energy.esa.*` value named above has
-none and does not conform. As for every resource, a generator that publishes no
-value of the profile gets no endpoint. A generator with its flow temperature alone
-has none of the mandatory Power Source, Electrical Sensor and Device Energy
-Management parts, and does not conform either (Device Library, 14.5.6).
+none and does not conform. As for every resource, a generator that has no endpoint
+yet gets none while it publishes no value of the profile. Once its flow measurement
+has begun, a lost sample alone does not remove the endpoint: the Temperature Sensor
+stays and serves null while no record says that the source path has ended. A refused
+input, a withdrawal, the end of the path, an absent generator and a partial cut each
+have their own row in the table under
+[Measured flow water temperature](#measured-flow-water-temperature). A generator
+with its flow temperature alone has none of the mandatory Power Source, Electrical
+Sensor and Device Energy Management parts, and does not conform either (Device
+Library, 14.5.6).
 
 #### Measured flow water temperature
 

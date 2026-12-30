@@ -223,6 +223,9 @@ func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow
 		if !ok || value.Null {
 			return measurementMissing, Value{}, sourcePath{}, nil
 		}
+		// The int16 of a Matter type is its wire form, not an accepted Go input: convert
+		// reads a signed value with toInt, which refuses a Go int16 here, before the
+		// bounds. Only plan.initial gives convert the SDK's form, as typed, for a mount.
 		if _, err := convertRow(row, value.Value); err != nil {
 			return measurementRefused, Value{}, sourcePath{}, err
 		}
