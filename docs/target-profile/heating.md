@@ -289,9 +289,13 @@ power, the electrical energy of the current day or a complete set of energy valu
 gives an attribute a value. A power that is already stale when it is first
 published and an incomplete set bring no part beside it. The other parts then stay
 while the generator publishes one of these, with null for a power or an energy
-without a usable value. This rule also holds after the flow measurement has ended:
-a generator that then has none of the other parts has no endpoint. The `device_energy_management` part is there only while the
-generator publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
+without a usable value. A generator that has the other parts before its first
+usable flow keeps them beside it only where one of these has given an attribute a
+value and the generator has published one of them since. Parts that have only
+served null go when the flow comes. This rule also holds after the flow
+measurement has ended: a generator that then has none of the other parts has no
+endpoint. The `device_energy_management` part is there only while the generator
+publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
 `.minimum_power`, `.maximum_power` and `.opt_out`, the two powers with a stated
 direction. It goes when one of them is no longer published and comes back with
 the number it had.
@@ -365,8 +369,9 @@ is None.
 in SemReg.
 
 **Lifecycle.** The bridge keeps for each generator whether the measurement has
-begun and the source path of its last usable value, while it runs. The path is the
-asset, the source, its epoch, the driver generation and the binding of the
+begun, the source path of its last usable value and whether its other parts have
+had a value, the last also before the measurement begins, while it runs. The path
+is the asset, the source, its epoch, the driver generation and the binding of the
 observation. A generator with the same identity in another asset has a measurement
 of its own: it takes neither the value nor the path of the first, and the other
 parts of the first bring it none.
@@ -400,8 +405,8 @@ in the cut that ends the old one keeps the part. A cut that cannot be read or do
 not validate changes nothing.
 
 A partial cut that leaves the asset of the generator out says nothing of the
-measurement. When the asset is back without a value, the part is there again with
-null, unless that cut states the end of the path. When it is back with a refused
+measurement or of the other parts. When the asset is back without a value, the
+part is there again with null, unless that cut states the end of the path. When it is back with a refused
 input, the part is there again with the value it served last. In a complete cut without the
 asset there is no generator, and the measurement has ended.
 

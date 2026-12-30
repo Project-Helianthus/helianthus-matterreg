@@ -2475,4 +2475,37 @@ func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
 	if got := h.parts(h.endpoint("generator-b")); !slices.Equal(got, want) {
 		t.Errorf("a generator without a flow has the parts %v, want %v", got, want)
 	}
+
+	// An incomplete set and a stale power before the flow are no value, also after
+	// they have been served as null. A complete set is one, and the parts then stay
+	// for the stale power.
+	h.change(func(h *house) {
+		h.set("generator-b", power, quantityOf("5", 2, "unit.watt"))
+		h.stale("generator-b", power)
+		h.add("generator-c", generatorKind)
+		for element, value := range values {
+			h.set("generator-c", element, value)
+		}
+		h.set("generator-c", power, quantityOf("5", 2, "unit.watt"))
+		h.stale("generator-c", power)
+	})
+	h.part("generator-c", heatpump.RoleDeviceEnergyMgmt)
+	h.change(func(h *house) { h.set("generator-c", "energy.esa.opt_out", nil) })
+	h.change(func(h *house) {
+		h.flow("generator-b", 4600)
+		h.flow("generator-c", 4700)
+	})
+	for id, roles := range map[string][]string{
+		"generator-b": {heatpump.RoleFlowTemperature},
+		"generator-c": {heatpump.RoleFlowTemperature, heatpump.RolePowerSource, heatpump.RoleElectricalSensor},
+	} {
+		want := []uint16{}
+		for _, role := range roles {
+			want = append(want, h.part(id, role))
+		}
+		slices.Sort(want)
+		if got := h.parts(h.endpoint(id)); !slices.Equal(got, want) {
+			t.Errorf("%s has the parts %v after its first flow, want %v", id, got, want)
+		}
+	}
 }

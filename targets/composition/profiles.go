@@ -324,7 +324,8 @@ func (r AttributeRow) ReportName() string {
 // value ends, and a missing value in between is null. Such a fact brings no other
 // part: once a Measured part has been there, the others come with the first value
 // that a published fact gives one of them and stay while a published fact feeds one
-// of them. Only parts of the root can be Measured.
+// of them. Others that were there before it stay on the same terms: a null they
+// served is no value. Only parts of the root can be Measured.
 type PartSpec struct {
 	Role         string
 	DeviceTypeID uint32

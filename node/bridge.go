@@ -100,7 +100,8 @@ type Resource struct {
 	profile *composition.Profile
 	// measured holds the Measured parts by role; nil before they are read.
 	measured map[string]presence
-	// beside says that its other parts were there when a cut left its asset out.
+	// beside says that a published fact has given one of its other parts a value and
+	// that a published fact has fed one of them in every cut of its asset since.
 	beside bool
 }
 
@@ -178,7 +179,8 @@ type Bridge struct {
 	node    *gfnode.Node
 	mounted map[string]*entry
 	// measured holds the Measured parts whose measurement has begun, also after its
-	// end, while their resource is there in its asset or a cut leaves that asset out.
+	// end, and those of a resource whose other parts have had a value, while their
+	// resource is there in its asset or a cut leaves that asset out.
 	measured map[measuredPart]presence
 	report   Report
 
@@ -379,12 +381,12 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.Sem
 	report := Report{Withheld: decision.Withheld}
 	admitted := admittedOf(decision)
 	plans := map[string]plan{}
-	begun := map[measuredPart]presence{}
+	kept := map[measuredPart]presence{}
 	ordered := append([]Resource(nil), resources...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
 	for _, r := range ordered {
 		set, ok := admitted[r.ID]
-		report.Values = append(report.Values, b.measure(&r, set, cut.Snapshots, begun)...)
+		report.Values = append(report.Values, b.measure(&r, set, cut.Snapshots, kept)...)
 		if !ok && !r.isMeasured() {
 			continue
 		}
@@ -402,10 +404,7 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.Sem
 	}
 	for part, was := range b.measured {
 		if part.omitted(cut) {
-			if e, ok := b.mounted[part.resource]; ok && e.resource.asset == part.asset {
-				was.beside = e.besideMeasured()
-			}
-			begun[part] = was
+			kept[part] = was
 		}
 	}
 	numberEndpoints(plans)
@@ -414,7 +413,10 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.Sem
 		b.report = report
 		return report, err
 	}
-	b.measured = begun
+	for _, p := range plans {
+		p.resource.keepBeside(kept)
+	}
+	b.measured = kept
 	b.updateValues(plans, &report)
 	b.updateNumbers(&report)
 	b.finish(&report)
@@ -440,8 +442,7 @@ func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) 
 }
 
 // lastOf returns the values the endpoint of the resource served last. A resource
-// with Measured parts takes none from the endpoint of another asset: they tell which
-// of its other parts are there.
+// with Measured parts takes none from the endpoint of another asset.
 func (b *Bridge) lastOf(r Resource) map[Selector]any {
 	mounted, ok := b.mounted[r.ID]
 	if !ok || mounted.resource.Kind != r.Kind || len(r.measured) > 0 && mounted.resource.asset != r.asset {
@@ -461,21 +462,34 @@ func (b *Bridge) profileOf(r Resource) (composition.Profile, bool) {
 }
 
 // measure reads the Measured parts of a resource and adds those that have begun to
-// begun. The bridge keeps begun once the endpoints have it.
-func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []semreg.Snapshot, begun map[measuredPart]presence) []ValueRefusal {
+// kept. The bridge keeps them once the endpoints have them.
+func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []semreg.Snapshot, kept map[measuredPart]presence) []ValueRefusal {
 	profile, _ := b.profileOf(*r)
-	part := func(role string) measuredPart {
-		return measuredPart{asset: r.asset, resource: r.ID, kind: r.Kind, role: role}
-	}
-	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[part(role)] }, snapshots)
+	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[r.partOf(role)] }, snapshots)
 	for role, now := range r.measured {
-		r.beside = r.beside || b.measured[part(role)].beside
+		r.beside = r.beside || b.measured[r.partOf(role)].beside
 		if now.begun {
 			now.beside = false
-			begun[part(role)] = now
+			kept[r.partOf(role)] = now
 		}
 	}
 	return refused
+}
+
+func (r *Resource) partOf(role string) measuredPart {
+	return measuredPart{asset: r.asset, resource: r.ID, kind: r.Kind, role: role}
+}
+
+// keepBeside adds beside of a resource that has its endpoint to kept, also where no
+// measurement has begun.
+func (r *Resource) keepBeside(kept map[measuredPart]presence) {
+	if !r.beside {
+		return
+	}
+	for role, now := range r.measured {
+		now.beside = true
+		kept[r.partOf(role)] = now
+	}
 }
 
 // planFrom plans the endpoint of one resource. last holds the values served
@@ -511,7 +525,7 @@ func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Sel
 	if unknown := settle(rows, r, last, values, report); len(unknown) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
 	}
-	rows.Children = r.independent(rows.Children, last, values)
+	rows.Children = r.independent(rows.Children, values)
 	if len(r.measured) > 0 && len(rows.Children) == 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: notFed}
 	}

@@ -601,6 +601,144 @@ func TestAStalePowerStaysThroughACutWithoutTheAsset(t *testing.T) {
 	}
 }
 
+// electricalPower publishes a power of generator-a on a path of its own.
+func (s *flowSite) electricalPower(t *testing.T, on path, further ...func(*semreg.PublicationBatch)) semreg.CandidateID {
+	t.Helper()
+	var id semreg.CandidateID
+	s.site.commit(t, on, func(b *semreg.PublicationBatch) {
+		candidate := s.site.observe(on, "generator-a", "thermal.measurement.electrical_power", quantityOf("500", 0, "unit.watt"))
+		b.FactUpserts, id = append(b.FactUpserts, candidate), candidate.CandidateID
+		for _, fill := range further {
+			fill(b)
+		}
+	})
+	return id
+}
+
+// TestAPowerBeforeTheFlowKeepsItsPartsOnlyAfterAValue publishes the power of
+// generator-a before its flow. The electrical parts are there with null while the
+// power is stale. The first usable flow leaves them where the power had a value and
+// has been published since, and takes them away where they only ever served null.
+// Mutations caught: a null served last taken for a value, a value forgotten once
+// null is served or in a partial cut, one that outlives the withdrawal of the power,
+// and one that the generator of another asset takes over.
+func TestAPowerBeforeTheFlowKeepsItsPartsOnlyAfterAValue(t *testing.T) {
+	t.Parallel()
+	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
+	type steps struct {
+		*testing.T
+		*flowSite
+		power semreg.CandidateID
+	}
+	again := func(s *steps) { s.site.commit(s.T, power, func(*semreg.PublicationBatch) {}) }
+	// electrical refreshes the bridge and reads the power of the two parts.
+	electrical := func(s *steps, want any) {
+		s.Helper()
+		s.refresh()
+		if got := s.parts(s.endpoint("generator-a")); len(got) != 2 {
+			s.Fatalf("parts %v before the flow, want the electrical two", got)
+		}
+		s.expect(s.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: want})
+	}
+	value := func(s *steps) { electrical(s, int64(500000)) }
+	stale := func(s *steps) {
+		s.site.now += 200
+		again(s)
+		electrical(s, nil)
+	}
+	partial := func(s *steps) {
+		s.site.omit(s.T, graph.CutPartial)
+		s.refresh()
+		s.gone(s.T)
+		again(s)
+		electrical(s, nil)
+	}
+	withdrawn := func(s *steps) {
+		s.site.commit(s.T, power, func(b *semreg.PublicationBatch) { b.FactWithdrawals = append(b.FactWithdrawals, s.power) })
+		s.refresh()
+		s.gone(s.T)
+		s.power = s.electricalPower(s.T, power)
+	}
+	removed := func(s *steps) {
+		s.site.omit(s.T, graph.CutComplete)
+		s.refresh()
+		s.gone(s.T)
+		again(s)
+		electrical(s, nil)
+	}
+	// twin leaves the asset out twice. The other asset has a generator-a with a power
+	// that is stale from the first, without a flow and then with one.
+	twin := func(s *steps) {
+		for _, samples := range [][]int{nil, {5200}} {
+			received := s.site.clock()
+			s.site.now += 200
+			s.site.omit(s.T, graph.CutPartial, func(on path, b *semreg.PublicationBatch) {
+				candidate := s.site.observe(on, "generator-a", "thermal.measurement.electrical_power", quantityOf("700", 0, "unit.watt"))
+				candidate.Times.ReceiptMonotonic = received
+				b.FactUpserts = append(b.FactUpserts, candidate)
+			}, s.site.twin(samples...))
+			if samples == nil {
+				electrical(s, nil)
+			}
+		}
+		s.refresh()
+		s.there(s.T, int64(5200))
+		if got := s.parts(s.root); !slices.Equal(got, []uint16{s.sensor}) {
+			s.Errorf("parts %v of the other generator, want the sensor alone", got)
+		}
+	}
+	for name, tc := range map[string]struct {
+		before []func(*steps)
+		want   int
+	}{
+		"stale from the first":                       {[]func(*steps){stale}, 1},
+		"stale from the first, for two cuts":         {[]func(*steps){stale, stale}, 1},
+		"stale from the first, a partial cut":        {[]func(*steps){stale, partial}, 1},
+		"a value":                                    {[]func(*steps){value}, 3},
+		"stale after a value":                        {[]func(*steps){value, stale}, 3},
+		"stale after a value, for two cuts":          {[]func(*steps){value, stale, stale}, 3},
+		"stale after a value, a partial cut":         {[]func(*steps){value, stale, partial, partial}, 3},
+		"withdrawn after a value, back stale":        {[]func(*steps){value, withdrawn, stale}, 1},
+		"a value, no generator, back stale":          {[]func(*steps){value, stale, removed}, 1},
+		"a value, another asset with the generator":  {[]func(*steps){value, stale, twin}, 3},
+		"no value, another asset with the generator": {[]func(*steps){stale, twin}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &steps{T: t, flowSite: startFlowSite(t)}
+			// A complete cut without the generator ends all that the bridge keeps of it.
+			s.lose(t)
+			s.site.omit(t, graph.CutComplete)
+			s.refresh()
+			s.gone(t)
+			s.power = s.electricalPower(t, power, func(b *semreg.PublicationBatch) { power.bind(b, "generator-a") })
+			for _, step := range tc.before {
+				step(s)
+			}
+			for _, hundredths := range []int{4600, 4700} {
+				if hundredths == 4600 {
+					s.sample(t, s.on, hundredths)
+				} else {
+					s.replace(t, hundredths)
+				}
+				s.refresh()
+				s.there(t, int64(hundredths))
+				if got := s.parts(s.root); len(got) != tc.want {
+					t.Fatalf("parts %v beside the flow, want %d", got, tc.want)
+				}
+			}
+			last := s.power
+			s.electricalPower(t, power, func(b *semreg.PublicationBatch) { b.FactWithdrawals = append(b.FactWithdrawals, last) })
+			s.refresh()
+			s.there(t, int64(4700))
+			if got := s.parts(s.root); len(got) != 3 {
+				t.Errorf("parts %v with a usable power, want 3", got)
+			}
+			s.expect(s.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: int64(500000)})
+		})
+	}
+}
+
 // TestAnEvaluatedLossIsNoEndOfThePath lets the sample grow old on a path that
 // stays current. The evaluations are those of SemReg. Mutation caught: a sample
 // that is stale or expired taken as the end of its path.

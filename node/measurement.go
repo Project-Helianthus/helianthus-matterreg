@@ -34,9 +34,8 @@ type measuredPart struct {
 
 // presence tells whether a Measured part is there, whether it has been there since
 // the resource came, the source path its last usable value was read on and the value
-// it serves, nil for null. The value outlives an endpoint that goes because a cut
-// leaves the asset out, and so does beside, which tells that the other parts of the
-// resource were there then.
+// it serves, nil for null. beside is that of the resource. The value and beside
+// outlive an endpoint that goes because a cut leaves the asset out.
 type presence struct {
 	there, begun bool
 	path         sourcePath
@@ -351,14 +350,19 @@ func (r Resource) partsThere(parts []composition.PartSpec, admitted map[string]s
 // been there, the others come only with a value that a published fact gives one of
 // them, and stay only while a published fact feeds one of them. A fact without a
 // usable value and the facts of a Complete part that is left out therefore bring no
-// other part, and the end of the measurement brings none either. last holds the
-// values served last, which tell the parts that are there.
-func (r Resource) independent(children []*partRows, last, values map[Selector]any) []*partRows {
+// other part, and the end of the measurement brings none either. beside records
+// this also before the measurement begins, when the other parts are there without
+// a value too: a null they served is no value they had.
+func (r *Resource) independent(children []*partRows, values map[Selector]any) []*partRows {
+	if len(r.measured) == 0 {
+		return children
+	}
 	isMeasured := func(child *partRows) bool { _, ok := r.measured[child.Role]; return ok }
-	begun := r.anyMeasured(func(part presence) bool { return part.begun })
-	if !begun || slices.ContainsFunc(children, func(child *partRows) bool {
-		return !isMeasured(child) && (child.valued(values) || (child.stated() && (r.beside || child.servedIn(last))))
-	}) {
+	others := func(is func(*partRows) bool) bool {
+		return slices.ContainsFunc(children, func(child *partRows) bool { return !isMeasured(child) && is(child) })
+	}
+	r.beside = others(func(child *partRows) bool { return child.valued(values) }) || r.beside && others((*partRows).stated)
+	if r.beside || !r.anyMeasured(func(part presence) bool { return part.begun }) {
 		return children
 	}
 	return slices.DeleteFunc(children, func(child *partRows) bool {
@@ -381,14 +385,4 @@ func (p *partRows) stated() bool {
 func (p *partRows) valued(values map[Selector]any) bool {
 	return slices.ContainsFunc(p.Dynamic, func(row dynamicRow) bool { return !row.Absent && values[row.Selector] != nil }) ||
 		slices.ContainsFunc(p.Children, func(child *partRows) bool { return child.valued(values) })
-}
-
-// servedIn reports whether the values served last hold a row of the part.
-func (p *partRows) servedIn(last map[Selector]any) bool {
-	return slices.ContainsFunc(p.Dynamic, func(row dynamicRow) bool { _, ok := last[row.Selector]; return ok })
-}
-
-// besideMeasured reports whether the endpoint has a part that is not Measured.
-func (e *entry) besideMeasured() bool {
-	return slices.ContainsFunc(e.rows.Children, func(child *partRows) bool { _, ok := e.resource.measured[child.Role]; return !ok })
 }
