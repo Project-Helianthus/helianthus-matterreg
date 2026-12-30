@@ -2040,3 +2040,254 @@ func TestTheRaiseOrLowerCommandOfACombinedZone(t *testing.T) {
 		h.expect(at, clusterThermostat, map[uint32]any{attrHeating: step.heating, attrCooling: step.cooling})
 	}
 }
+
+const (
+	clusterTemperature uint32 = 0x0402
+	flowTemperature           = "thermal.measurement.heat_generator_flow_temperature"
+)
+
+// flow states the measured flow temperature of a generator, in hundredths of a
+// degree Celsius.
+func (h *house) flow(id string, hundredths int) {
+	h.add(id, generatorKind)
+	h.set(id, flowTemperature, celsius(hundredths))
+}
+
+// editFlow changes the published fact of the flow temperature.
+func (h *house) editFlow(id string, edit func(*graph.LensFact)) {
+	for i := range h.facts {
+		if string(h.facts[i].fact.Subject) == id && h.facts[i].fact.Key.FactID == flowTemperature {
+			edit(&h.facts[i].fact)
+		}
+	}
+}
+
+// withdrawFlow leaves the one candidate without a value and withdrawn.
+func (h *house) withdrawFlow(id string) {
+	h.editFlow(id, func(f *graph.LensFact) {
+		f.Candidates[0].Value, f.Candidates[0].Quality.Availability = nil, semreg.AvailabilityWithdrawn
+		f.Evaluation[0].EffectiveAvailability = semreg.AvailabilityWithdrawn
+	})
+}
+
+// remove takes a resource and its facts away.
+func (h *house) remove(id string) {
+	delete(h.kinds, id)
+	h.order = slices.DeleteFunc(h.order, func(listed string) bool { return listed == id })
+	h.facts = slices.DeleteFunc(h.facts, func(f houseFact) bool { return string(f.fact.Subject) == id })
+}
+
+// listOf returns a list of numbers of a Descriptor in ascending order. It reads the
+// one attribute: the SDK's client leaves out a cluster it has read before.
+func (h *heating) listOf(endpoint uint16, attribute uint32) []uint16 {
+	h.t.Helper()
+	out := []uint16{}
+	list, _ := h.read(endpoint, clusterDescriptor, attribute).([]any)
+	for _, item := range list {
+		number, _ := item.(uint64)
+		out = append(out, uint16(number))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// parts returns the endpoints of a PartsList in ascending order.
+func (h *heating) parts(endpoint uint16) []uint16 {
+	h.t.Helper()
+	return h.listOf(endpoint, 3)
+}
+
+func (h *heating) serves(id string) bool {
+	return h.bridge.Numbers()[node.RootKey(id).String()] != 0
+}
+
+// TestTheMeasuredFlowOfAGeneratorReachesTheController acquires the flow of a
+// generator that publishes nothing else and of one with electrical and energy
+// values, and reads the whole Temperature Sensor of each.
+func TestTheMeasuredFlowOfAGeneratorReachesTheController(t *testing.T) {
+	h := startHeating(t, func(h *house) {
+		h.flow("generator-b", 4500)
+		h.generator("generator-a")
+		h.zone("zone-a")
+	})
+	numbers := map[string]uint16{}
+	for key, number := range h.bridge.Numbers() {
+		numbers[key] = number
+	}
+	before := h.parts(h.endpoint("generator-a"))
+	if len(before) != 3 {
+		t.Fatalf("a generator without a measured flow has the parts %v", before)
+	}
+	h.change(func(h *house) { h.set("generator-a", flowTemperature, quantityOf("333155", -3, "unit.kelvin")) })
+	for key, number := range numbers {
+		if got := h.bridge.Numbers()[key]; got != number {
+			t.Errorf("endpoint %q moved from %d to %d", key, number, got)
+		}
+	}
+	for id, want := range map[string]int64{"generator-a": 6000, "generator-b": 4500} {
+		root, sensor := h.endpoint(id), h.part(id, heatpump.RoleFlowTemperature)
+		if types, _ := h.read(root, clusterDescriptor, 0).(spec.List[descriptor.DeviceTypeStruct]); len(types) == 0 || types[0].DeviceType != 0x0309 {
+			t.Errorf("%s has the device types %+v", id, types)
+		}
+		h.expect(sensor, clusterDescriptor, map[uint32]any{0: spec.List[descriptor.DeviceTypeStruct]{{DeviceType: 0x0302, Revision: 3}}})
+		if servers := h.listOf(sensor, 1); !slices.Equal(servers, []uint16{0x0003, 0x001D, 0x0402}) || len(h.parts(sensor)) != 0 {
+			t.Errorf("sensor of %s serves %#x with the parts %v", id, servers, h.parts(sensor))
+		}
+		label := spec.Nullable[string]{Value: "Flow water temperature"}
+		tags := spec.List[descriptor.Semtag]{{MfgCode: spec.NullOf[uint16](), NamespaceId: 7, Tag: 1, Label: &label}}
+		h.expect(sensor, clusterDescriptor, map[uint32]any{attrTagList: tags, attrFeatureMap: uint64(1)})
+		h.expect(sensor, clusterTemperature, map[uint32]any{0: want, 1: nil, 2: nil, attrFeatureMap: uint64(0), 0xFFFD: uint64(6)})
+		h.expect(sensor, clusterIdentify, map[uint32]any{0: uint64(0), 1: uint64(0), attrFeatureMap: uint64(0), 0xFFFD: uint64(6)})
+		list, _ := h.read(sensor, clusterTemperature, attrAttributeList).([]any)
+		if slices.Contains(list, any(uint64(3))) || len(list) == 0 {
+			t.Errorf("sensor of %s has the attributes %v, Tolerance is not known", id, list)
+		}
+	}
+	if got := h.parts(h.endpoint("generator-b")); !slices.Equal(got, []uint16{h.part("generator-b", heatpump.RoleFlowTemperature)}) {
+		t.Errorf("the flow alone brings the parts %v", got)
+	}
+	all := append(slices.Clone(before), h.part("generator-a", heatpump.RoleFlowTemperature))
+	slices.Sort(all)
+	if got := h.parts(h.endpoint("generator-a")); !slices.Equal(got, all) {
+		t.Errorf("parts %v, want %v", got, all)
+	}
+	// The power and the energy stay, and EndpointList names the new part too.
+	h.expect(h.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x04: nil, 0x05: nil, 0x08: int64(1500500)})
+	h.expect(h.part("generator-a", heatpump.RoleDeviceEnergyMgmt), clusterEnergy, map[uint32]any{2: uint64(1), 3: int64(500000)})
+	listed := []any{uint64(h.endpoint("generator-a"))}
+	for _, part := range all {
+		listed = append(listed, uint64(part))
+	}
+	slices.SortFunc(listed, func(a, b any) int { return cmp.Compare(a.(uint64), b.(uint64)) })
+	h.expect(h.part("generator-a", heatpump.RolePowerSource), clusterPowerSrc, map[uint32]any{0x1F: listed})
+	h.sent()
+}
+
+// TestTheFlowSensorsOfTwoGeneratorsThroughTheirLife takes one generator through
+// updates, losses, withdrawals and returns, while the other one keeps its
+// endpoints and its value. Mutations caught: an absence that ends or begins the
+// part, a withdrawal that leaves it, a number that moves and a state shared
+// between generators.
+func TestTheFlowSensorsOfTwoGeneratorsThroughTheirLife(t *testing.T) {
+	h := startHeating(t, func(h *house) {
+		h.flow("generator-a", 4500)
+		h.flow("generator-b", 4500)
+	})
+	numbers := h.bridge.Numbers()
+	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)
+	otherRoot, otherSensor := h.endpoint("generator-b"), h.part("generator-b", heatpump.RoleFlowTemperature)
+	if root == otherRoot || sensor == otherSensor {
+		t.Fatalf("shared endpoints: %v", numbers)
+	}
+	reports := h.subscribe(sensor, clusterTemperature, 0)
+	h.change(func(h *house) { h.flow("generator-a", 5025) })
+	h.awaitLast("the new flow", reports, 5025)
+
+	there := func(want any) func(*testing.T) {
+		return func(t *testing.T) {
+			if h.endpoint("generator-a") != root || h.part("generator-a", heatpump.RoleFlowTemperature) != sensor {
+				t.Fatalf("numbers %v, want those of %v", h.bridge.Numbers(), numbers)
+			}
+			h.expect(sensor, clusterTemperature, map[uint32]any{0: want})
+			if got := h.parts(root); !slices.Contains(got, sensor) {
+				t.Errorf("parts %v without the sensor", got)
+			}
+		}
+	}
+	gone := func(t *testing.T) {
+		if h.serves("generator-a") {
+			t.Errorf("a generator that had only its flow is still there: %v", h.bridge.Numbers())
+		}
+		if got := h.parts(aggregatorEP); slices.Contains(got, root) {
+			t.Errorf("the aggregator lists %v", got)
+		}
+	}
+	evaluate := func(freshness semreg.Freshness, availability semreg.Availability) func(*house) {
+		return func(h *house) {
+			h.flow("generator-a", 5200)
+			h.editFlow("generator-a", func(f *graph.LensFact) {
+				f.Evaluation[0].Freshness, f.Evaluation[0].EffectiveAvailability = freshness, availability
+			})
+		}
+	}
+	absent := func(h *house) { h.set("generator-a", flowTemperature, nil) }
+	electrical := func(value *semreg.Value) func(*house) {
+		return func(h *house) { h.set("generator-a", "thermal.measurement.electrical_power", value) }
+	}
+	for _, step := range []struct {
+		name  string
+		edit  func(*house)
+		check func(*testing.T)
+	}{
+		{"no sample", absent, there(nil)},
+		{"still no sample", func(*house) {}, there(nil)},
+		{"a sample again", func(h *house) { h.flow("generator-a", 5100) }, there(int64(5100))},
+		{"stale", evaluate(semreg.FreshnessStale, semreg.AvailabilityDegraded), there(nil)},
+		{"expired", evaluate(semreg.FreshnessExpired, semreg.AvailabilityUnavailable), there(nil)},
+		{"after the expiry", func(h *house) { h.flow("generator-a", -150) }, there(int64(-150))},
+		{"withdrawn", func(h *house) { h.withdrawFlow("generator-a") }, gone},
+		{"absent after the withdrawal", absent, gone},
+		{"stale after the withdrawal", evaluate(semreg.FreshnessStale, semreg.AvailabilityDegraded), gone},
+		{"a new sample", func(h *house) { h.flow("generator-a", 5300) }, there(int64(5300))},
+		{"the generator withdrawn", func(h *house) { h.remove("generator-a") }, gone},
+		{"the generator back without a sample", func(h *house) { h.add("generator-a", generatorKind) }, gone},
+		{"the generator back with a sample", func(h *house) { h.flow("generator-a", 5400) }, there(int64(5400))},
+		{"with its power", electrical(quantityOf("5", 2, "unit.watt")), there(int64(5400))},
+		{"withdrawn beside its power", func(h *house) { h.withdrawFlow("generator-a") }, func(t *testing.T) {
+			if h.endpoint("generator-a") != root || len(h.parts(root)) != 2 || slices.Contains(h.parts(root), sensor) {
+				t.Errorf("parts %v", h.parts(root))
+			}
+			h.expect(h.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: int64(500000)})
+		}},
+		{"a sample beside its power", func(h *house) { h.flow("generator-a", 5500) }, there(int64(5500))},
+		{"the power gone", electrical(nil), func(t *testing.T) {
+			there(int64(5500))(t)
+			if got := h.parts(root); !slices.Equal(got, []uint16{sensor}) {
+				t.Errorf("parts %v, want the sensor alone", got)
+			}
+		}},
+	} {
+		h.change(step.edit)
+		t.Run(step.name, func(t *testing.T) {
+			step.check(t)
+			if h.endpoint("generator-b") != otherRoot || h.part("generator-b", heatpump.RoleFlowTemperature) != otherSensor {
+				t.Errorf("the other generator moved: %v", h.bridge.Numbers())
+			}
+			h.expect(otherSensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+		})
+	}
+}
+
+// TestARefusedFlowChangesNothing gives a generator inputs that tell neither a
+// value nor its absence. They leave the value, are reported, and bring no part.
+func TestARefusedFlowChangesNothing(t *testing.T) {
+	conflict := func(f *graph.LensFact) { f.Conflicts = []semreg.Conflict{{State: semreg.ConflictOpen}} }
+	h := startHeating(t, func(h *house) { h.flow("generator-a", 4500) })
+	sensor := h.part("generator-a", heatpump.RoleFlowTemperature)
+	for name, edit := range map[string]func(*graph.LensFact){
+		"conflict":         conflict,
+		"suspect":          func(f *graph.LensFact) { f.Candidates[0].Quality.Validity = semreg.ValiditySuspect },
+		"another revision": func(f *graph.LensFact) { f.Evaluation[0].CandidateRevision = "9" },
+		"outside the type": func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("60083", -2, "unit.kelvin") },
+		"another unit":     func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("50", 0, "unit.watt") },
+	} {
+		report := h.change(func(h *house) {
+			h.flow("generator-a", 6000)
+			h.editFlow("generator-a", edit)
+			h.flow("generator-b", 6000)
+			h.editFlow("generator-b", edit)
+		})
+		if len(report.Values) != 2 || report.Values[0].Element != flowTemperature || report.Values[0].ResourceID == report.Values[1].ResourceID {
+			t.Errorf("%s: reported %+v", name, report.Values)
+		}
+		if h.serves("generator-b") || len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-b" {
+			t.Errorf("%s began a measurement: %+v", name, report.Refused)
+		}
+		if h.part("generator-a", heatpump.RoleFlowTemperature) != sensor {
+			t.Fatalf("%s moved the sensor", name)
+		}
+		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+	}
+	h.change(func(h *house) { h.flow("generator-a", 4700) })
+	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4700)})
+}

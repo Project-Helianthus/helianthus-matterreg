@@ -5,6 +5,10 @@
 // The model gives no boiler device type; a heat generator that is a boiler is
 // told apart by its facts alone, since the Device Energy Management part needs the
 // facts of an energy subject.
+//
+// The optional Temperature Sensor part reads the measured temperature of the water
+// that leaves the generator. That measurement alone also gives the generator its
+// endpoint, with this one part.
 package heatpump
 
 import (
@@ -14,9 +18,11 @@ import (
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/deviceenergymanagement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalenergymeasurement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/electricalpowermeasurement"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/identify"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/partrows"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powersource"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/powertopology"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/temperaturemeasurement"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 )
 
@@ -30,13 +36,17 @@ const (
 	DeviceEnergyMgmtRevision     uint32 = 3
 	ElectricalSensorDeviceTypeID uint32 = 0x0510
 	ElectricalSensorRevision     uint32 = 1
+	TemperatureSensorTypeID      uint32 = 0x0302
+	TemperatureSensorRevision    uint32 = 3
 )
 
-// Part roles, one per required device-type instance.
+// Part roles, one per required device-type instance and one for the measured
+// flow water temperature.
 const (
 	RolePowerSource      = "power_source"
 	RoleDeviceEnergyMgmt = "device_energy_management"
 	RoleElectricalSensor = "electrical_sensor"
+	RoleFlowTemperature  = "flow_water_temperature"
 )
 
 // Kinds returns the resource kinds this profile composes.
@@ -65,9 +75,11 @@ func Requirements() []partrows.Requirement {
 				{Element: "feature", Name: "TAGLIST", Conformance: "M"},
 			}},
 		}},
-		{Element: "device_type", ID: 0x0302, Name: "Temperature Sensor", Conformance: "O", Children: []partrows.Requirement{
-			{Element: "server_cluster", ID: 0x001D, Name: "Descriptor", Children: []partrows.Requirement{
-				{Element: "feature", Name: "TAGLIST", Conformance: "M"},
+		{Element: "device_type", ID: TemperatureSensorTypeID, Name: "Temperature Sensor", Conformance: "O", Mounted: true, Children: []partrows.Requirement{
+			{Element: "server_cluster", ID: 0x0402, Name: "Temperature Measurement", Conformance: "M", Mounted: true, Note: "required by the Temperature Sensor device type itself"},
+			{Element: "server_cluster", ID: 0x0003, Name: "Identify", Conformance: "M", Mounted: true, Note: "required by the Temperature Sensor device type itself"},
+			{Element: "server_cluster", ID: 0x001D, Name: "Descriptor", SDKSupplied: true, Mounted: true, Children: []partrows.Requirement{
+				{Element: "feature", Name: "TAGLIST", Conformance: "M", Mounted: true},
 			}},
 		}},
 		{Element: "device_type", ID: DeviceEnergyMgmtDeviceTypeID, Name: "Device Energy Management", Conformance: "M", Min: 1, Mounted: true, Children: []partrows.Requirement{
@@ -108,12 +120,21 @@ func powerTopology() partrows.Cluster {
 	return partrows.Cluster{Table: powertopology.Table(), Features: []string{"TREE"}}
 }
 
+func identifyCluster() partrows.Cluster {
+	return partrows.Cluster{Table: identify.Table()}
+}
+
+func temperatureMeasurement() partrows.Cluster {
+	return partrows.Cluster{Table: temperaturemeasurement.Table()}
+}
+
 const (
 	thermalPack = "helianthus.pack.thermal"
 	energyPack  = "helianthus.pack.energy_management"
 	version     = "1.0.0"
 
 	consumedEnergy = "thermal.energy.electrical_consumed"
+	measuredFlow   = "thermal.measurement.heat_generator_flow_temperature"
 	adjustment     = "energy.esa.adjustment_"
 
 	attrPeriodicEnergy  uint32 = 0x0003
@@ -228,6 +249,20 @@ func deviceEnergyRows() []composition.AttributeRow {
 	)
 }
 
+// flowTemperatureRows feeds MeasuredValue from the generator's own measured flow
+// temperature. No fact states the range or the tolerance of the sensor: the range
+// is null and the optional Tolerance is not served.
+func flowTemperatureRows() []composition.AttributeRow {
+	generator := partrows.Subject{Pack: thermalPack, Version: version, Dimension: "thermal.dimension.heat_generator"}
+	return append(
+		identifyCluster().State(RoleFlowTemperature, partrows.Declared(0x0000, 0), partrows.Declared(0x0001, 0)),
+		temperatureMeasurement().State(RoleFlowTemperature,
+			partrows.OrNull(generator.Rounded(0x0000, measuredFlow, "kelvin_to_centicelsius", -27315, math.MaxInt16)),
+			partrows.Declared(0x0001, nil), partrows.Declared(0x0002, nil),
+		)...,
+	)
+}
+
 // Commands returns the commands that have a SemReg operation.
 func Commands() []composition.CommandRow {
 	adjust := composition.CommandRow{
@@ -239,8 +274,8 @@ func Commands() []composition.CommandRow {
 	return []composition.CommandRow{adjust, cancel}
 }
 
-// Parts returns the required parts in their declared geometry, each with its
-// nested clusters, rows and servers.
+// Parts returns the parts in their declared geometry, each with its nested
+// clusters, rows and servers.
 func Parts() []composition.PartSpec {
 	sourceRows := partrows.Descriptor(RolePowerSource, PowerSourceDeviceTypeID, PowerSourceRevision, []uint32{0x001D, 0x002F}, true, nil)
 	sourceRows = partrows.Tagged(sourceRows, map[string]any{"MfgCode": nil, "NamespaceId": 15, "Tag": 1})
@@ -252,6 +287,9 @@ func Parts() []composition.PartSpec {
 	sensorRows = append(sensorRows, electricalPowerRows()...)
 	sensorRows = append(sensorRows, electricalEnergyRows()...)
 	sensorRows = append(sensorRows, powerTopology().Rows(RoleElectricalSensor)...)
+	flowRows := partrows.Descriptor(RoleFlowTemperature, TemperatureSensorTypeID, TemperatureSensorRevision, []uint32{0x0003, 0x001D, 0x0402}, true, nil)
+	flowRows = partrows.Tagged(flowRows, map[string]any{"MfgCode": nil, "NamespaceId": 7, "Tag": 1, "Label": "Flow water temperature"})
+	flowRows = append(flowRows, flowTemperatureRows()...)
 	return []composition.PartSpec{
 		{Role: RolePowerSource, DeviceTypeID: PowerSourceDeviceTypeID, Revision: PowerSourceRevision, Count: 1,
 			Attributes: sourceRows, Servers: partrows.Servers(powerSource().Table)},
@@ -260,6 +298,9 @@ func Parts() []composition.PartSpec {
 			Complete: true, Attributes: energyRows, Servers: partrows.Servers(deviceEnergy().Table)},
 		{Role: RoleElectricalSensor, DeviceTypeID: ElectricalSensorDeviceTypeID, Revision: ElectricalSensorRevision, Count: 1,
 			Attributes: sensorRows, Servers: partrows.Servers(electricalPower().Table, electricalEnergy().Table, powerTopology().Table)},
+		// The first usable measurement brings this part; it alone brings no other.
+		{Role: RoleFlowTemperature, DeviceTypeID: TemperatureSensorTypeID, Revision: TemperatureSensorRevision, Count: 1,
+			Measured: true, Attributes: flowRows, Servers: partrows.Servers(identifyCluster().Table, temperatureMeasurement().Table)},
 	}
 }
 
@@ -273,7 +314,7 @@ func Servers() []composition.ServerRow {
 // fixes.
 func Rows() []composition.AttributeRow {
 	return append(partrows.Descriptor("", DeviceTypeID, DeviceTypeRevision, []uint32{0x001D},
-		false, []string{RolePowerSource, RoleDeviceEnergyMgmt, RoleElectricalSensor}), partrows.Ordinal(""))
+		false, []string{RolePowerSource, RoleDeviceEnergyMgmt, RoleElectricalSensor, RoleFlowTemperature}), partrows.Ordinal(""))
 }
 
 // MissingRows returns the report names of the mandatory rows with no source.

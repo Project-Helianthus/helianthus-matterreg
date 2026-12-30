@@ -1,0 +1,265 @@
+package node
+
+import (
+	"errors"
+	"maps"
+	"slices"
+
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
+
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
+)
+
+// ErrMeasurement is the reason of a measurement whose input is refused. The part
+// it feeds and the value that part serves stay as they are.
+var ErrMeasurement = errors.New("node: the input of the measurement is conflicted, ambiguous, invalid or of another revision")
+
+// notStarted is the reason of a resource that only publishes facts of Measured
+// parts, none of which has had a usable value.
+const notStarted = "no measurement of the resource has had a usable value"
+
+// measuredPart names the Measured part of one resource.
+type measuredPart struct{ resource, kind, role string }
+
+// presence tells whether a Measured part is there and the source path its last
+// usable value was read on.
+type presence struct {
+	there bool
+	path  sourcePath
+}
+
+// sourcePath is the native path of an observation: the binding, and the source
+// epoch and driver generation that own it, in the snapshot of one asset. The zero
+// path is not known and never ends.
+type sourcePath struct {
+	asset      semreg.AssetID
+	source     semreg.SourceID
+	epoch      semreg.SourceEpochID
+	generation semreg.Uint64
+	binding    semreg.NativeBindingID
+}
+
+func pathOf(asset semreg.AssetID, candidate semreg.FactCandidate) sourcePath {
+	source, epoch, generation, binding := candidate.Origin.SourceID, candidate.SourceEpochID, candidate.DriverGeneration, candidate.BindingID
+	if source == nil || epoch == nil || generation == nil || binding == nil {
+		return sourcePath{}
+	}
+	return sourcePath{asset: asset, source: *source, epoch: *epoch, generation: *generation, binding: *binding}
+}
+
+// ended reports whether a snapshot of the path's asset states its end: the epoch
+// is retired or another epoch of the source is current, the generation is fenced,
+// or the identity link of the binding is withdrawn. A record that is not there
+// states nothing.
+func (p sourcePath) ended(snapshots []semreg.Snapshot) bool {
+	if p == (sourcePath{}) {
+		return false
+	}
+	for _, snapshot := range snapshots {
+		if snapshot.AssetID != p.asset {
+			continue
+		}
+		if slices.ContainsFunc(snapshot.Sources, func(s semreg.SourceDescriptor) bool {
+			// A source has at most one current epoch.
+			return s.SourceID == p.source && (s.SourceEpochID == p.epoch) == (s.State == semreg.SourceRetired)
+		}) || slices.ContainsFunc(snapshot.Fences, func(f semreg.GenerationFence) bool {
+			return f.SourceID == p.source && f.SourceEpochID == p.epoch && f.DriverGeneration == p.generation
+		}) || slices.ContainsFunc(snapshot.IdentityLinks, func(l semreg.IdentityLink) bool {
+			return l.BindingID == p.binding && l.State == semreg.LinkWithdrawn
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// measurement is what one cut says of the fact that feeds a Measured part.
+type measurement int
+
+const (
+	// measurementMissing: no usable value. It neither brings the part nor ends it.
+	measurementMissing measurement = iota
+	// measurementUsable: one usable value.
+	measurementUsable
+	// measurementWithdrawn: every candidate is withdrawn.
+	measurementWithdrawn
+	// measurementRefused: the input tells neither a value nor its absence.
+	measurementRefused
+)
+
+// measuredRow returns the row of a Measured part that a fact feeds.
+func measuredRow(part composition.PartSpec) (composition.AttributeRow, bool) {
+	if part.Measured {
+		for _, row := range part.Attributes {
+			if row.Origin == composition.OriginSemreg {
+				return row, true
+			}
+		}
+	}
+	return composition.AttributeRow{}, false
+}
+
+// measure reads the Measured parts of the resource from its cut. before gives the
+// part as the last cut left it, admitted holds the published elements, snapshots
+// those of the cut and last the values served last. It records the parts that are
+// there now and gives each the value of the cut, null without one and the last one
+// where the input is refused. A part without a value goes where the cut states the
+// end of the path it was read on. It returns the refused inputs.
+func (r *Resource) measure(profile composition.Profile, admitted map[string]struct{}, before func(role string) presence, snapshots []semreg.Snapshot, last map[Selector]any) []ValueRefusal {
+	var refused []ValueRefusal
+	for _, part := range profile.Parts {
+		row, ok := measuredRow(part)
+		if !ok {
+			continue
+		}
+		if r.measured == nil {
+			r.measured, r.Values, r.Absent = map[string]presence{}, maps.Clone(r.Values), maps.Clone(r.Absent)
+			if r.Values == nil {
+				r.Values = map[Selector]Value{}
+			}
+		}
+		selector := selectorOf(part.Role, row)
+		state, value, path, err := r.measurementOf(selector, row)
+		if err != nil {
+			refused = append(refused, ValueRefusal{ResourceID: r.ID, Row: rowName(part.Role, row), Element: row.Element, Reason: err.Error()})
+		}
+		_, published := admitted[row.Element]
+		delete(r.Values, selector)
+		switch state {
+		case measurementUsable:
+			r.measured[part.Role] = presence{there: published, path: path}
+			r.Values[selector] = value
+			delete(r.Absent, selector)
+		case measurementWithdrawn:
+			r.measured[part.Role] = presence{}
+		case measurementRefused:
+			r.measured[part.Role] = before(part.Role)
+			if served := last[selector]; served != nil {
+				r.Values[selector] = Value{Value: typed{served}}
+				delete(r.Absent, selector)
+			}
+		default:
+			now := before(part.Role)
+			if now.path.ended(snapshots) {
+				now = presence{}
+			}
+			r.measured[part.Role] = now
+		}
+	}
+	return refused
+}
+
+// isMeasured reports whether a Measured part of the resource is there.
+func (r Resource) isMeasured() bool {
+	for _, part := range r.measured {
+		if part.there {
+			return true
+		}
+	}
+	return false
+}
+
+// measurementOf returns what the cut says of the fact of a row, its encoded value
+// and the path that value was read on. A value that cannot be encoded refuses the input; the reader of the facts
+// has reported it.
+func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow) (measurement, Value, sourcePath, error) {
+	if r.profile == nil {
+		// Without a lens the values are given as they are.
+		if value, ok := r.Values[selector]; ok && !value.Null {
+			return measurementUsable, value, sourcePath{}, nil
+		}
+		return measurementMissing, Value{}, sourcePath{}, nil
+	}
+	own := slices.DeleteFunc(matching(row, r.facts.own), func(fact graph.LensFact) bool { return !solelyOf(fact.Key, r.ID) })
+	state, candidate := measured(own)
+	switch state {
+	case measurementUsable:
+		encoded, err := r.facts.encodeCandidate(row, candidate)
+		if err != nil {
+			return measurementRefused, Value{}, sourcePath{}, nil
+		}
+		return state, Value{Value: encoded}, pathOf(own[0].AssetID, candidate), nil
+	case measurementRefused:
+		return state, Value{}, sourcePath{}, ErrMeasurement
+	}
+	return state, Value{}, sourcePath{}, nil
+}
+
+// solelyOf reports whether the resource is the one dimension of a fact key.
+func solelyOf(key semreg.FactKey, resource string) bool {
+	return len(key.Dimensions) == 1 && key.Dimensions[0].Value.Text != nil && *key.Dimensions[0].Value.Text == resource
+}
+
+// measured reads the facts of one measurement: its state and, where it is usable,
+// the one usable candidate. A candidate that its evaluation in the cut reports as
+// expired or unavailable is no value.
+func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
+	switch {
+	case len(facts) == 0:
+		return measurementMissing, semreg.FactCandidate{}
+	case len(facts) > 1 || len(facts[0].Conflicts) != 0:
+		return measurementRefused, semreg.FactCandidate{}
+	}
+	if candidate, ok := currentCandidate(facts); ok {
+		return measurementUsable, candidate
+	}
+	withdrawn := 0
+	for _, candidate := range facts[0].Candidates {
+		switch {
+		case !evaluatedOnce(candidate, facts[0].Evaluation),
+			candidate.Value != nil && usable(candidate) && evaluated(candidate, facts[0].Evaluation):
+			// The second one: several candidates are usable.
+			return measurementRefused, semreg.FactCandidate{}
+		case candidate.Quality.Availability == semreg.AvailabilityWithdrawn:
+			withdrawn++
+		case candidate.Quality.Validity != semreg.ValidityGood:
+			return measurementRefused, semreg.FactCandidate{}
+		}
+	}
+	if withdrawn > 0 && withdrawn == len(facts[0].Candidates) {
+		return measurementWithdrawn, semreg.FactCandidate{}
+	}
+	return measurementMissing, semreg.FactCandidate{}
+}
+
+// evaluatedOnce reports whether the cut evaluates a candidate once and at its own
+// revision.
+func evaluatedOnce(candidate semreg.FactCandidate, items []semreg.EvaluatedFact) bool {
+	found := 0
+	for _, item := range items {
+		if item.CandidateID != candidate.CandidateID {
+			continue
+		}
+		if item.CandidateRevision != candidate.Revision {
+			return false
+		}
+		found++
+	}
+	return found == 1
+}
+
+// partsThere returns the parts the resource has: the Measured ones that are there,
+// and the others where it publishes an element that feeds no Measured part. A
+// profile without a Measured part has all of its parts.
+func (r Resource) partsThere(parts []composition.PartSpec, admitted map[string]struct{}) []composition.PartSpec {
+	elements := map[string]bool{}
+	for _, part := range parts {
+		if row, ok := measuredRow(part); ok {
+			elements[row.Element] = true
+		}
+	}
+	if len(elements) == 0 {
+		return parts
+	}
+	others := false
+	for element := range admitted {
+		others = others || !elements[element]
+	}
+	return slices.DeleteFunc(slices.Clone(parts), func(part composition.PartSpec) bool {
+		if part.Measured {
+			return !r.measured[part.Role].there
+		}
+		return !others
+	})
+}

@@ -1,0 +1,454 @@
+package node_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
+
+	"github.com/Project-Helianthus/helianthus-matterreg/node"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/heatpump"
+)
+
+// published is a plant whose snapshots come from the SemReg publication kernel:
+// every end of a source path in them is the one the kernel made of a batch.
+type published struct {
+	captured
+	kernel   *semreg.PublicationKernel
+	now      int // monotonic nanoseconds
+	batches  int
+	sequence map[string]int
+	// spoil changes the snapshot that the cuts carry, unread fails every lens.
+	spoil  func(*semreg.Snapshot)
+	unread error
+}
+
+func (p *published) carry(cut driver.SemanticCut) driver.SemanticCut {
+	cut = p.captured.carry(cut)
+	if p.spoil != nil {
+		cut.Snapshots = slices.Clone(cut.Snapshots)
+		p.spoil(&cut.Snapshots[0])
+	}
+	return cut
+}
+
+func (p *published) Capture(ctx context.Context, filter driver.Filter) (driver.SemanticCut, error) {
+	cut, err := p.captured.Capture(ctx, filter)
+	return p.carry(cut), err
+}
+
+func (p *published) Resume(ctx context.Context, cursor driver.Cursor, filter driver.Filter) (driver.Changes, error) {
+	changes, err := p.captured.Resume(ctx, cursor, filter)
+	for i := range changes.Commits {
+		changes.Commits[i] = p.carry(changes.Commits[i])
+	}
+	return changes, err
+}
+
+// RetrieveLens evaluates a cut at the present time of the plant.
+func (p *published) RetrieveLens(_ context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	if p.unread != nil {
+		return graph.LensResult{}, p.unread
+	}
+	request.CutID, request.Members = &ref.CutID, []semreg.Snapshot{p.members[ref.CutID]}
+	return graph.RetrieveLens(p.store, p.catalog, request, semreg.EvaluationContext{EvaluatedAt: plantTime(0), EvaluateMonotonic: p.clock()})
+}
+
+func (p *published) clock() semreg.MonotonicPoint { return plantClock(fmt.Sprint(p.now)) }
+
+// path is one native path: a source, its epoch, the driver generation and the
+// binding that observes a resource.
+type path struct{ source, epoch, generation, binding string }
+
+func (p path) sourceRecord() semreg.SourceDescriptor {
+	return semreg.SourceDescriptor{
+		SourceID: semreg.SourceID(p.source), SourceEpochID: semreg.SourceEpochID(p.epoch), ProtocolID: "protocol.synthetic", ProfileID: "profile.synthetic",
+		ProfileVersion: "1", RegistryEvidence: plantEvidence("registry")[0], StartedAt: plantTime(0), State: semreg.SourceCurrent, Revision: "1",
+	}
+}
+
+func (p path) link(resource string) semreg.IdentityLink {
+	return semreg.IdentityLink{
+		BindingID: semreg.NativeBindingID(p.binding), AssetID: plantAsset, State: semreg.LinkQualified, Basis: plantEvidence("link"), Revision: "1",
+		Resource: ptrOf(semreg.ResourceID(resource)),
+	}
+}
+
+func (p path) fence() semreg.GenerationFence {
+	return semreg.GenerationFence{
+		SourceID: semreg.SourceID(p.source), SourceEpochID: semreg.SourceEpochID(p.epoch), DriverGeneration: semreg.Uint64(p.generation),
+		Reason: "lifecycle.driver_replaced", Evidence: plantEvidence("fence"), Revision: "1",
+	}
+}
+
+// bind adds the binding of the path and its link to a resource.
+func (p path) bind(batch *semreg.PublicationBatch, resource string) {
+	batch.BindingUpserts = append(batch.BindingUpserts, semreg.NativeBinding{
+		BindingID: semreg.NativeBindingID(p.binding), AssetID: plantAsset, SourceID: semreg.SourceID(p.source), SourceEpochID: semreg.SourceEpochID(p.epoch),
+		DriverGeneration: semreg.Uint64(p.generation), NativeResource: plantEvidence("native:" + resource)[0], State: semreg.BindingCurrent, Revision: "1",
+	})
+	batch.IdentityLinkUpserts = append(batch.IdentityLinkUpserts, p.link(resource))
+}
+
+// observe is a usable observation of a thermal element of a generator, received
+// now on the path. It is fresh for 100 ns and kept for 1000 ns.
+func (p *published) observe(on path, resource, element string, value *semreg.Value) semreg.FactCandidate {
+	p.set(resource, element, value)
+	var key semreg.FactKey
+	for _, fact := range p.facts {
+		if string(fact.key.FactID) == element && *fact.key.Dimensions[0].Value.Text == resource {
+			key, value = fact.key, fact.value
+		}
+	}
+	source, epoch, generation, binding := semreg.SourceID(on.source), semreg.SourceEpochID(on.epoch), semreg.Uint64(on.generation), semreg.NativeBindingID(on.binding)
+	return semreg.FactCandidate{
+		CandidateID: semreg.CandidateID(fmt.Sprintf("candidate:%d:%s", p.batches, element)), Key: key, Value: value,
+		Quality: semreg.Quality{
+			Assertion: semreg.AssertionObserved, Qualification: semreg.QualificationQualified, Promotion: semreg.PromotionPromoted, Validity: semreg.ValidityGood,
+			Availability: semreg.AvailabilityAvailable, Freshness: semreg.FreshnessFresh, Reasons: []semreg.DefinitionID{},
+		},
+		Times:           semreg.Times{ReceivedAt: plantTime(0), ReceiptMonotonic: p.clock(), EvaluatedAt: plantTime(0), EvaluateMonotonic: p.clock()},
+		FreshnessPolicy: semreg.FreshnessPolicy{PolicyID: "policy:plant", Version: "1.0.0", FreshForNS: "100", RetainForNS: "1000", MaxWallUncertaintyNS: "0"},
+		BindingID:       &binding, SourceEpochID: &epoch, DriverGeneration: &generation,
+		Origin: semreg.OriginRef{
+			OriginID: "origin:native", Kind: semreg.OriginNativeObservation, SourceID: &source, SourceEpochID: &epoch, BindingID: &binding, Evidence: plantEvidence("fact"),
+		},
+		Evidence: plantEvidence("fact"), Revision: "1",
+	}
+}
+
+// commit publishes one batch of the path through the kernel and makes the
+// snapshot it gives a new cut.
+func (p *published) commit(t *testing.T, on path, fill func(*semreg.PublicationBatch)) {
+	t.Helper()
+	p.batches++
+	p.now++
+	domain := on.source + "/" + on.epoch + "/" + on.generation
+	p.sequence[domain]++
+	current, _, _ := p.kernel.Current()
+	batch := semreg.PublicationBatch{
+		Contract: semreg.ContractKernelV1, BatchID: semreg.BatchID(fmt.Sprintf("batch:%d", p.batches)), AssetID: plantAsset,
+		SourceID: semreg.SourceID(on.source), SourceEpochID: semreg.SourceEpochID(on.epoch), DriverGeneration: semreg.Uint64(on.generation),
+		Sequence: semreg.Uint64(fmt.Sprint(p.sequence[domain])), ExpectedSemanticRevision: "0", ObservedAt: plantTime(0),
+		SourceUpserts: []semreg.SourceDescriptor{}, SourceRetirements: []semreg.SourceEpochID{}, BindingUpserts: []semreg.NativeBinding{},
+		IdentityLinkUpserts: []semreg.IdentityLink{}, FactUpserts: []semreg.FactCandidate{}, FactWithdrawals: []semreg.CandidateID{},
+		ServiceUpserts: []semreg.ServiceInstance{}, ServiceWithdrawals: []semreg.ServiceInstanceID{}, CapabilityUpserts: []semreg.CapabilityInstance{},
+		CapabilityWithdrawals: []semreg.CapabilityInstanceID{}, GenerationFences: []semreg.GenerationFence{},
+	}
+	if current.Revisions.Semantic != "" {
+		batch.ExpectedSemanticRevision = current.Revisions.Semantic
+	}
+	if !slices.ContainsFunc(current.Sources, func(s semreg.SourceDescriptor) bool {
+		return string(s.SourceID) == on.source && string(s.SourceEpochID) == on.epoch
+	}) {
+		batch.SourceUpserts = append(batch.SourceUpserts, on.sourceRecord())
+	}
+	fill(&batch)
+	var err error
+	if batch.BatchDigest, err = batch.ComputedDigest(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, err := p.kernel.Apply(batch, p.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []semreg.Snapshot{snapshot}
+	cut, err := graph.AssembleCut(members, p.catalog, graph.CutComplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.store.Retain(cut, members, p.catalog); err != nil {
+		t.Fatal(err)
+	}
+	p.members[cut.ID()] = snapshot
+	p.commits = append(p.commits, graph.CutRef{CutID: cut.ID(), Completeness: graph.CutComplete})
+}
+
+// flowSite is a bridge over a plant of the kernel with generator-a and
+// generator-b. Each has a flow temperature of 45.00 on a source of its own.
+type flowSite struct {
+	*heating
+	site         *published
+	on           path // of the flow of generator-a
+	root, sensor uint16
+	flow         semreg.CandidateID // of generator-a, last published
+}
+
+func startFlowSite(t *testing.T) *flowSite {
+	t.Helper()
+	p := &published{captured: captured{newPlant(t)}, sequence: map[string]int{}}
+	kernel, err := semreg.NewGraphPublicationKernel(plantAsset, p.catalog, thermal.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.kernel = kernel
+	p.add("generator-a", generatorKind, "")
+	p.add("generator-b", generatorKind, "")
+	s := &flowSite{site: p, on: path{"source:a", "epoch:a1", "1", "binding:a1"}}
+	s.sample(t, s.on, 4500, func(b *semreg.PublicationBatch) {
+		s.on.bind(b, "generator-a")
+		b.ResourceUpserts = p.resources
+	})
+	other := path{"source:b", "epoch:b1", "1", "binding:b1"}
+	p.commit(t, other, func(b *semreg.PublicationBatch) {
+		other.bind(b, "generator-b")
+		b.FactUpserts = append(b.FactUpserts, p.observe(other, "generator-b", flowTemperature, celsius(4500)))
+		b.FactUpserts[0].FreshnessPolicy.FreshForNS, b.FactUpserts[0].FreshnessPolicy.RetainForNS = "1000000", "2000000"
+	})
+	f := newFixture(t)
+	bridge, err := node.NewWith(deviceConfig(t, f.Dir, p), f.Launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.heating = &heating{house: newHouse(), t: t, ctx: bounded(t), site: f.Site, bridge: bridge}
+	if err := bridge.Start(s.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if report := s.refresh(); len(report.Refused) != 0 || len(report.Values) != 0 {
+		t.Fatalf("report %+v", report)
+	}
+	_, s.pair = f.Commission(s.ctx)
+	s.root, s.sensor = s.endpoint("generator-a"), s.part("generator-a", heatpump.RoleFlowTemperature)
+	s.there(t, int64(4500))
+	return s
+}
+
+// sample publishes a flow temperature of generator-a on a path.
+func (s *flowSite) sample(t *testing.T, on path, hundredths int, further ...func(*semreg.PublicationBatch)) {
+	t.Helper()
+	s.site.commit(t, on, func(b *semreg.PublicationBatch) {
+		candidate := s.site.observe(on, "generator-a", flowTemperature, celsius(hundredths))
+		b.FactUpserts, s.flow, s.on = append(b.FactUpserts, candidate), candidate.CandidateID, on
+		for _, fill := range further {
+			fill(b)
+		}
+	})
+}
+
+// replace publishes a new sample in place of the last one.
+func (s *flowSite) replace(t *testing.T, hundredths int) {
+	t.Helper()
+	last := s.flow
+	s.sample(t, s.on, hundredths, func(b *semreg.PublicationBatch) { b.FactWithdrawals = append(b.FactWithdrawals, last) })
+}
+
+// lose takes the sample away and leaves its path as it is.
+func (s *flowSite) lose(t *testing.T) {
+	t.Helper()
+	s.site.commit(t, s.on, func(b *semreg.PublicationBatch) { b.FactWithdrawals = append(b.FactWithdrawals, s.flow) })
+}
+
+// next is the path that follows one whose generation is fenced or whose epoch is
+// retired.
+func (s *flowSite) next(epoch, generation string) path {
+	return path{source: s.on.source, epoch: epoch, generation: generation, binding: fmt.Sprintf("binding:a:%s:%s", epoch, generation)}
+}
+
+func (s *flowSite) there(t *testing.T, want any) {
+	t.Helper()
+	if s.endpoint("generator-a") != s.root || s.part("generator-a", heatpump.RoleFlowTemperature) != s.sensor {
+		t.Fatalf("the endpoints moved from %d and %d: %v", s.root, s.sensor, s.bridge.Numbers())
+	}
+	if !slices.Contains(s.parts(s.root), s.sensor) {
+		t.Errorf("parts %v without the sensor", s.parts(s.root))
+	}
+	s.expect(s.sensor, clusterTemperature, map[uint32]any{0: want})
+}
+
+func (s *flowSite) gone(t *testing.T) {
+	t.Helper()
+	if s.serves("generator-a") || slices.Contains(s.parts(aggregatorEP), s.root) {
+		t.Errorf("a generator that had only its flow is still there: %v", s.bridge.Numbers())
+	}
+}
+
+// other checks that generator-b has its endpoints and its value.
+func (s *flowSite) other(t *testing.T, root, sensor uint16) {
+	t.Helper()
+	if s.endpoint("generator-b") != root || s.part("generator-b", heatpump.RoleFlowTemperature) != sensor {
+		t.Errorf("the other generator moved: %v", s.bridge.Numbers())
+	}
+	s.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+}
+
+// TestTheEndOfTheSourcePathEndsTheMeasurement ends the path of the flow in every
+// way the kernel has, and brings the flow back on the path that follows. Mutations
+// caught: an end that is not read, by its kind; an end read as a missing sample and
+// the reverse; an end of an earlier path that ends its successor; an end that takes
+// the other generator.
+func TestTheEndOfTheSourcePathEndsTheMeasurement(t *testing.T) {
+	s := startFlowSite(t)
+	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
+	for _, step := range []struct {
+		name  string
+		edit  func(*testing.T)
+		check func(*testing.T)
+	}{
+		{"an update", func(t *testing.T) { s.replace(t, 4600) }, func(t *testing.T) { s.there(t, int64(4600)) }},
+		{"a missing sample on a current path", s.lose, func(t *testing.T) { s.there(t, nil) }},
+		{"the generation fenced after the missing sample", func(t *testing.T) {
+			s.site.commit(t, s.next("epoch:a1", "2"), func(b *semreg.PublicationBatch) { b.GenerationFences = append(b.GenerationFences, s.on.fence()) })
+		}, s.gone},
+		{"a sample on the next generation", func(t *testing.T) {
+			on := s.next("epoch:a1", "2")
+			s.sample(t, on, 4700, func(b *semreg.PublicationBatch) { on.bind(b, "generator-a") })
+		}, func(t *testing.T) { s.there(t, int64(4700)) }},
+		{"no sample while an earlier generation is fenced", s.lose, func(t *testing.T) { s.there(t, nil) }},
+		{"a sample again", func(t *testing.T) { s.sample(t, s.on, 4750) }, func(t *testing.T) { s.there(t, int64(4750)) }},
+		{"the epoch retired with its sample", func(t *testing.T) {
+			s.site.commit(t, s.next("epoch:a2", "1"), func(b *semreg.PublicationBatch) { b.SourceRetirements = append(b.SourceRetirements, "epoch:a1") })
+		}, s.gone},
+		{"a sample of the next epoch", func(t *testing.T) {
+			on := s.next("epoch:a2", "1")
+			s.sample(t, on, 4800, func(b *semreg.PublicationBatch) { on.bind(b, "generator-a") })
+		}, func(t *testing.T) { s.there(t, int64(4800)) }},
+		{"the epoch replaced by one with a sample", func(t *testing.T) {
+			on := s.next("epoch:a3", "1")
+			s.sample(t, on, 4900, func(b *semreg.PublicationBatch) {
+				b.SourceRetirements = append(b.SourceRetirements, "epoch:a2")
+				on.bind(b, "generator-a")
+			})
+		}, func(t *testing.T) { s.there(t, int64(4900)) }},
+		{"no sample while an earlier epoch is retired", s.lose, func(t *testing.T) { s.there(t, nil) }},
+		{"the identity of the binding withdrawn", func(t *testing.T) {
+			s.site.commit(t, s.on, func(b *semreg.PublicationBatch) {
+				link := s.on.link("generator-a")
+				link.State, link.Revision = semreg.LinkWithdrawn, "2"
+				b.IdentityLinkUpserts = append(b.IdentityLinkUpserts, link)
+			})
+		}, s.gone},
+	} {
+		step.edit(t)
+		if report := s.refresh(); len(report.Values) != 0 {
+			t.Errorf("%s: reported %+v", step.name, report.Values)
+		}
+		t.Run(step.name, func(t *testing.T) {
+			step.check(t)
+			s.other(t, root, sensor)
+		})
+	}
+}
+
+// TestTheEndOfTheSourcePathLeavesTheIndependentParts ends the path of the flow of
+// a generator whose power another source observes. Mutations caught: an end that
+// removes the endpoint or another part, and an end of the source of the power that
+// ends the flow.
+func TestTheEndOfTheSourcePathLeavesTheIndependentParts(t *testing.T) {
+	s := startFlowSite(t)
+	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
+	watts := func(on path, coefficient string) func(*semreg.PublicationBatch) {
+		return func(b *semreg.PublicationBatch) {
+			on.bind(b, "generator-a")
+			b.FactUpserts = append(b.FactUpserts, s.site.observe(on, "generator-a", "thermal.measurement.electrical_power", quantityOf(coefficient, 0, "unit.watt")))
+		}
+	}
+	s.site.commit(t, power, watts(power, "500"))
+	s.refresh()
+	s.there(t, int64(4500))
+	electrical := s.part("generator-a", heatpump.RoleElectricalSensor)
+	s.expect(electrical, clusterElecPwr, map[uint32]any{0x08: int64(500000)})
+	parts := s.parts(s.root)
+
+	// The source of the power starts again: the flow and its path stay.
+	again := path{"source:p", "epoch:p2", "1", "binding:p2"}
+	s.site.commit(t, again, func(b *semreg.PublicationBatch) {
+		b.SourceRetirements = append(b.SourceRetirements, "epoch:p1")
+		watts(again, "600")(b)
+	})
+	s.refresh()
+	s.there(t, int64(4500))
+	s.lose(t)
+	s.refresh()
+	s.there(t, nil)
+
+	s.site.commit(t, s.next("epoch:a2", "1"), func(b *semreg.PublicationBatch) { b.SourceRetirements = append(b.SourceRetirements, "epoch:a1") })
+	s.refresh()
+	want := slices.DeleteFunc(slices.Clone(parts), func(number uint16) bool { return number == s.sensor })
+	if got := s.parts(s.root); s.endpoint("generator-a") != s.root || !slices.Equal(got, want) {
+		t.Errorf("endpoint %d with the parts %v, want %d with %v", s.endpoint("generator-a"), got, s.root, want)
+	}
+	if s.part("generator-a", heatpump.RoleElectricalSensor) != electrical {
+		t.Errorf("the electrical sensor moved: %v", s.bridge.Numbers())
+	}
+	s.expect(electrical, clusterElecPwr, map[uint32]any{0x08: int64(600000)})
+
+	on := s.next("epoch:a2", "1")
+	s.sample(t, on, 5000, func(b *semreg.PublicationBatch) { on.bind(b, "generator-a") })
+	s.refresh()
+	s.there(t, int64(5000))
+	if got := s.parts(s.root); !slices.Equal(got, parts) {
+		t.Errorf("parts %v, want %v", got, parts)
+	}
+}
+
+// TestAnEvaluatedLossIsNoEndOfThePath lets the sample grow old on a path that
+// stays current. The evaluations are those of SemReg. Mutation caught: a sample
+// that is stale or expired taken as the end of its path.
+func TestAnEvaluatedLossIsNoEndOfThePath(t *testing.T) {
+	s := startFlowSite(t)
+	for name, age := range map[string]int{"stale": 200, "expired": 2000} {
+		s.site.now += age
+		s.site.commit(t, s.on, func(*semreg.PublicationBatch) {})
+		s.refresh()
+		s.there(t, nil)
+		s.replace(t, 4650)
+		s.refresh()
+		s.there(t, int64(4650))
+		if t.Failed() {
+			t.Fatal(name)
+		}
+	}
+}
+
+// TestAFailedCutEndsNothing gives the bridge a cut that states the end of the path
+// and cannot be admitted. Mutation caught: an end read before the cut is admitted.
+func TestAFailedCutEndsNothing(t *testing.T) {
+	s := startFlowSite(t)
+	s.site.commit(t, s.next("epoch:a1", "2"), func(b *semreg.PublicationBatch) { b.GenerationFences = append(b.GenerationFences, s.on.fence()) })
+	unread := errors.New("the lens cannot be read")
+	for name, fail := range map[string]func(){
+		"an invalid snapshot": func() { s.site.spoil = func(snapshot *semreg.Snapshot) { snapshot.Revisions.Facts = "99" } },
+		"no lens":             func() { s.site.unread = unread },
+	} {
+		fail()
+		if _, err := s.bridge.Refresh(s.ctx); err == nil {
+			t.Fatalf("%s is admitted", name)
+		}
+		s.there(t, int64(4500))
+		s.site.spoil, s.site.unread = nil, nil
+	}
+	s.refresh()
+	s.gone(t)
+}
+
+// TestACandidateFlowIsNotServed gives a generator a flow that its owner publishes
+// as a candidate: promoted, valid, available and fresh, and not qualified. It
+// brings no endpoint, and is no value of a measurement that has begun. Mutation
+// caught: a reading served without its qualification.
+func TestACandidateFlowIsNotServed(t *testing.T) {
+	s := startFlowSite(t)
+	unqualified := func(b *semreg.PublicationBatch) {
+		b.FactUpserts[0].Quality.Qualification = semreg.QualificationCandidate
+	}
+	last := s.flow
+	s.sample(t, s.on, 5200, unqualified, func(b *semreg.PublicationBatch) { b.FactWithdrawals = append(b.FactWithdrawals, last) })
+	s.refresh()
+	s.there(t, nil)
+
+	on := s.next("epoch:a2", "1")
+	s.sample(t, on, 5300, unqualified, func(b *semreg.PublicationBatch) {
+		b.SourceRetirements = append(b.SourceRetirements, "epoch:a1")
+		on.bind(b, "generator-a")
+	})
+	report := s.refresh()
+	s.gone(t)
+	if len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-a" {
+		t.Errorf("refused %+v", report.Refused)
+	}
+}

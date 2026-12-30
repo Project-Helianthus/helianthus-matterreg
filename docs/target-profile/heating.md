@@ -283,7 +283,9 @@ gives a value with no bit set.
 is `targets/clusters/heatpump/`. The data model has no device type for a boiler
 and no element tells a boiler from a heat pump, so every heat generator composes
 as Heat Pump. The root has no cluster besides Descriptor. The parts belong to the
-one resource. The `device_energy_management` part is there only while the
+one resource. A generator that publishes its measured flow temperature has a
+`flow_water_temperature` part. Where it publishes no other element of the target,
+that part is the only one. The `device_energy_management` part is there only while the
 generator publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
 `.minimum_power`, `.maximum_power` and `.opt_out`, the two powers with a stated
 direction. It goes when one of them is no longer published and comes back with
@@ -294,9 +296,11 @@ the number it had.
 | `power_source` | Power Source `0x0011` | Power Source with WIRED; Descriptor with TAGLIST and the tag Grid |
 | `device_energy_management` | Device Energy Management `0x050D` | Device Energy Management with PA |
 | `electrical_sensor` | Electrical Sensor `0x0510` | Electrical Power Measurement with ALTC; Electrical Energy Measurement with IMPE and PERE; Power Topology with TREE |
+| `flow_water_temperature` | Temperature Sensor `0x0302` | Temperature Measurement; Identify; Descriptor with TAGLIST and the tag Common Number One, labelled `Flow water temperature` |
 
 | Attribute | Element | Without a fact |
 | --- | --- | --- |
+| `MeasuredValue` | `thermal.measurement.heat_generator_flow_temperature` | see [Measured flow water temperature](#measured-flow-water-temperature) |
 | `ActivePower` | `thermal.measurement.electrical_power` | null |
 | `PeriodicEnergyImported` | `thermal.energy.electrical_consumed` of the current day | null |
 | `EsaType`, `EsaCanGenerate`, `EsaState`, `AbsMinPower`, `AbsMaxPower`, `OptOutState` | `energy.esa.type`, `.can_generate`, `.state`, `.minimum_power`, `.maximum_power`, `.opt_out` | no `device_energy_management` part |
@@ -326,7 +330,65 @@ subject has no `device_energy_management` part.
 **Requirement not met.** The device type requires a Device Energy Management
 part. A heat pump that does not publish every `energy.esa.*` value named above has
 none and does not conform. As for every resource, a generator that publishes no
-value of the profile gets no endpoint.
+value of the profile gets no endpoint. A generator with its flow temperature alone
+has none of the mandatory Power Source, Electrical Sensor and Device Energy
+Management parts, and does not conform either (Device Library, 14.5.6).
+
+#### Measured flow water temperature
+
+**Mapping.** `MeasuredValue` (`0x0402` / `0x0000`) reads
+`thermal.measurement.heat_generator_flow_temperature` of
+`helianthus.pack.thermal` `1.0.0`. The one dimension of the fact key,
+`thermal.dimension.heat_generator`, names the generator of the endpoint. No other
+element, no other generator and no resource the generator contains feeds it: not
+the return temperature, a setpoint, a circuit, hot water or store temperature.
+The value is K × 100 − 27315, to the nearest hundredth of a degree Celsius and to
+the even one of two that are equally near. 318.15 K reads 4500.
+
+`MinMeasuredValue` and `MaxMeasuredValue` are null and `Tolerance` is not served,
+because no element states the range or the tolerance of the sensor. The part takes
+no write and no command of the equipment. Identify is the SDK's own; `IdentifyType`
+is None.
+
+**Loss.** The rounding loses at most 0.005 °C. The exact value and its lineage stay
+in SemReg.
+
+**Lifecycle.** The bridge keeps for each generator whether the measurement has
+begun and the source path of its last usable value, while it runs. The path is the
+asset, the source, its epoch, the driver generation and the binding of the
+observation.
+
+| The cut has | The part | `MeasuredValue` |
+| --- | --- | --- |
+| one usable value | comes, or stays | the value |
+| no usable value, and no record that the path has ended | stays where the measurement has begun | null |
+| no usable value, and a record that the path has ended | goes | |
+| only withdrawn candidates | goes | |
+| a conflict, several usable candidates, a value that is not valid or not representable, or an evaluation that does not match | stays as it is; the report names the refusal | the last one served |
+| no generator | goes with the endpoint | |
+
+What a usable value is, [Current values from a SemReg lens](current-evaluation.md)
+states. A reading that its owner publishes as `candidate` is not one. No usable
+value is no fact, no candidate, or one that is not fresh, not available or not
+eligible.
+
+The path has ended where the snapshot of its asset in the same cut has one of
+these records: the source epoch is retired or another epoch of the source is
+current, the driver generation is fenced, or the identity link of the binding is
+withdrawn. The end of any other path changes nothing. A usable value on a new path
+in the cut that ends the old one keeps the part. A cut that cannot be read or does
+not validate changes nothing.
+
+A part that has gone comes back only with a new usable value, and with the
+number it had. A generator that had only this part goes and comes with it. After a
+restart the measurement begins again with the first usable value.
+
+**Limits of this reading.** A refused input leaves this one part as it is; the
+target refuses the whole document. A record that is not in the cut proves nothing.
+Where the fact is taken out of the graph on a path that stays current, or where the
+records of an ended path have left the graph before the bridge reads it again, the
+part stays with null until a listed end, a new value or the withdrawal of the
+generator.
 
 ### Both kinds
 

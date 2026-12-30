@@ -111,7 +111,7 @@ func (b *Bridge) applyCut(ctx context.Context, input driver.SemanticInput, cut d
 	if err != nil {
 		return Report{}, err
 	}
-	return b.Apply(ctx, resources)
+	return b.apply(ctx, resources, cut.Snapshots)
 }
 
 // devicesOf returns the devices of a cut: every current resource of its
