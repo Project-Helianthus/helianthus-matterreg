@@ -367,7 +367,8 @@ in SemReg.
 **Lifecycle.** The bridge keeps for each generator whether the measurement has
 begun and the source path of its last usable value, while it runs. The path is the
 asset, the source, its epoch, the driver generation and the binding of the
-observation.
+observation. A generator with the same identity in another asset has a measurement
+of its own: it takes neither the value nor the path of the first.
 
 | The cut has | The part | `MeasuredValue` |
 | --- | --- | --- |

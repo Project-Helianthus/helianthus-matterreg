@@ -206,10 +206,11 @@ func (p *published) keep(t *testing.T, kernel *semreg.PublicationKernel, batch s
 
 // omit makes a new cut of one other asset, without the asset of the generators. A
 // partial cut says that it leaves an asset out, a complete one that there is none.
-func (p *published) omit(t *testing.T, completeness graph.Completeness) {
+// fill adds what the other asset holds.
+func (p *published) omit(t *testing.T, completeness graph.Completeness, fill ...func(path, *semreg.PublicationBatch)) {
 	t.Helper()
 	p.batches++
-	on := path{source: "source:other", epoch: fmt.Sprintf("epoch:other:%d", p.batches), generation: "1"}
+	on := path{source: "source:other", epoch: fmt.Sprintf("epoch:other:%d", p.batches), generation: "1", binding: "binding:other"}
 	asset := semreg.AssetID("asset:other")
 	kernel, err := semreg.NewGraphPublicationKernel(asset, p.catalog, thermal.New())
 	if err != nil {
@@ -217,11 +218,29 @@ func (p *published) omit(t *testing.T, completeness graph.Completeness) {
 	}
 	batch := on.batch(asset, p.batches, 1)
 	batch.SourceUpserts = append(batch.SourceUpserts, on.sourceRecord())
+	for _, add := range fill {
+		add(on, &batch)
+	}
 	ref := graph.CutRef{Completeness: completeness}
 	if completeness == graph.CutPartial {
 		ref.NotIncluded = []graph.NotIncludedAsset{{AssetID: plantAsset, Reason: graph.NotIncludedSourceUnavailable}}
 	}
 	p.keep(t, kernel, batch, ref)
+}
+
+// twin gives another asset a generator with the identity of generator-a and the
+// given samples of its flow.
+func (p *published) twin(samples ...int) func(path, *semreg.PublicationBatch) {
+	return func(on path, b *semreg.PublicationBatch) {
+		on.bind(b, "generator-a")
+		b.BindingUpserts[0].AssetID, b.IdentityLinkUpserts[0].AssetID = b.AssetID, b.AssetID
+		b.ResourceUpserts = p.resources[:1]
+		for i, hundredths := range samples {
+			candidate := p.observe(on, "generator-a", flowTemperature, celsius(hundredths))
+			candidate.CandidateID += semreg.CandidateID(fmt.Sprintf(":%d", i))
+			b.FactUpserts = append(b.FactUpserts, candidate)
+		}
+	}
 }
 
 // flowSite is a bridge over a plant of the kernel with generator-a and
@@ -675,6 +694,83 @@ func TestARefusedReturnKeepsTheLastValue(t *testing.T) {
 		s.refresh()
 		s.there(t, nil)
 	})
+}
+
+// TestAnotherAssetTakesNoValueOfTheMeasurement leaves the asset of the generators out
+// of a partial cut whose other asset has a generator with the identity of
+// generator-a. That one is refused or has no value, and serves nothing of the first;
+// its own value is served, and the first one keeps its value for its return.
+// Mutations caught: a measurement kept by the resource without its asset, and one
+// that goes because another asset has the same resource.
+func TestAnotherAssetTakesNoValueOfTheMeasurement(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		samples []int
+		stale   bool
+		refused int
+		want    any
+	}{
+		"conflicted": {samples: []int{5200, 5300}, refused: 1},
+		"stale":      {samples: []int{5200}, stale: true},
+		"usable":     {samples: []int{5200}, want: int64(5200)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startFlowSite(t)
+			s.site.omit(t, graph.CutPartial, s.site.twin(tc.samples...))
+			if tc.stale {
+				s.site.now += 200
+			}
+			if report := s.refresh(); len(report.Values) != tc.refused {
+				t.Errorf("reported %+v, want %d", report.Values, tc.refused)
+			}
+			if tc.want == nil {
+				s.gone(t)
+			} else {
+				s.there(t, tc.want)
+			}
+
+			s.sample(t, s.on, 5400)
+			if report := s.refresh(); len(report.Values) != 1 {
+				t.Errorf("reported %+v on the return", report.Values)
+			}
+			s.there(t, int64(4500))
+		})
+	}
+}
+
+// TestAnotherAssetTakesNoPartOfTheGenerator does the same for two cuts with a
+// generator-a that has its power beside its flow. The other generator has its flow
+// alone; the first one comes back with a stale power and keeps its electrical parts.
+// Mutation caught: the parts of one asset read from the endpoint of another.
+func TestAnotherAssetTakesNoPartOfTheGenerator(t *testing.T) {
+	t.Parallel()
+	s := startFlowSite(t)
+	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
+	s.site.commit(t, power, func(b *semreg.PublicationBatch) {
+		power.bind(b, "generator-a")
+		b.FactUpserts = append(b.FactUpserts, s.site.observe(power, "generator-a", "thermal.measurement.electrical_power", quantityOf("500", 0, "unit.watt")))
+	})
+	s.refresh()
+	parts := s.parts(s.root)
+	if len(parts) != 3 {
+		t.Fatalf("parts %v, want 3", parts)
+	}
+	for range 2 {
+		s.site.omit(t, graph.CutPartial, s.site.twin(5200))
+		s.refresh()
+		s.there(t, int64(5200))
+		if got := s.parts(s.root); !slices.Equal(got, []uint16{s.sensor}) {
+			t.Errorf("parts %v, want the sensor alone", got)
+		}
+	}
+	s.site.now += 200
+	s.replace(t, 4600)
+	s.refresh()
+	s.there(t, int64(4600))
+	if got := s.parts(s.root); !slices.Equal(got, parts) {
+		t.Errorf("parts %v, want %v", got, parts)
+	}
 }
 
 // TestAFailedCutEndsNothing gives the bridge a cut that states the end of the path

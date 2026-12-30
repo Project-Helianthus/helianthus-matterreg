@@ -25,25 +25,28 @@ const notStarted = "no measurement of the resource has had a usable value"
 // other parts is there.
 const notFed = "the measurement of the resource has ended and no published fact has brought another part"
 
-// measuredPart names the Measured part of one resource.
-type measuredPart struct{ resource, kind, role string }
+// measuredPart names the Measured part of one resource in one asset. A resource
+// that another asset gives the same identity has a measurement of its own.
+type measuredPart struct {
+	asset                semreg.AssetID
+	resource, kind, role string
+}
 
 // presence tells whether a Measured part is there, whether it has been there since
-// the resource came, the source path its last usable value was read on, the value
-// it serves, nil for null, and the asset of the resource. The value outlives an
-// endpoint that goes because a cut leaves the asset out, and so does beside, which
-// tells that the other parts of the resource were there then.
+// the resource came, the source path its last usable value was read on and the value
+// it serves, nil for null. The value outlives an endpoint that goes because a cut
+// leaves the asset out, and so does beside, which tells that the other parts of the
+// resource were there then.
 type presence struct {
 	there, begun bool
 	path         sourcePath
 	value        *Value
-	asset        semreg.AssetID
 	beside       bool
 }
 
 // omitted reports whether a cut leaves out the asset of the resource and says that
 // it does not hold every asset. Such a cut tells nothing of the resource.
-func (p presence) omitted(cut driver.SemanticCut) bool {
+func (p measuredPart) omitted(cut driver.SemanticCut) bool {
 	return p.asset != "" && cut.Ref.Completeness == graph.CutPartial &&
 		!slices.ContainsFunc(cut.Snapshots, func(s semreg.Snapshot) bool { return s.AssetID == p.asset })
 }

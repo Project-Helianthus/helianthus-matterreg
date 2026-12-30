@@ -178,7 +178,7 @@ type Bridge struct {
 	node    *gfnode.Node
 	mounted map[string]*entry
 	// measured holds the Measured parts whose measurement has begun, also after its
-	// end, while their resource is there or its asset is left out of the cut.
+	// end, while their resource is there in its asset or a cut leaves that asset out.
 	measured map[measuredPart]presence
 	report   Report
 
@@ -401,8 +401,8 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.Sem
 		plans[r.ID] = p
 	}
 	for part, was := range b.measured {
-		if _, ok := seen[part.resource]; !ok && was.omitted(cut) {
-			if e, ok := b.mounted[part.resource]; ok {
+		if part.omitted(cut) {
+			if e, ok := b.mounted[part.resource]; ok && e.resource.asset == part.asset {
 				was.beside = e.besideMeasured()
 			}
 			begun[part] = was
@@ -461,12 +461,14 @@ func (b *Bridge) profileOf(r Resource) (composition.Profile, bool) {
 // begun. The bridge keeps begun once the endpoints have it.
 func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []semreg.Snapshot, begun map[measuredPart]presence) []ValueRefusal {
 	profile, _ := b.profileOf(*r)
-	part := func(role string) measuredPart { return measuredPart{resource: r.ID, kind: r.Kind, role: role} }
+	part := func(role string) measuredPart {
+		return measuredPart{asset: r.asset, resource: r.ID, kind: r.Kind, role: role}
+	}
 	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[part(role)] }, snapshots)
 	for role, now := range r.measured {
 		r.beside = r.beside || b.measured[part(role)].beside
 		if now.begun {
-			now.asset, now.beside = r.asset, false
+			now.beside = false
 			begun[part(role)] = now
 		}
 	}
