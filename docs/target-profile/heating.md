@@ -376,10 +376,13 @@ observation.
 | no snapshot of the generator's asset, in a partial cut | goes with the endpoint; the measurement, its path and its last value are kept | |
 
 What a usable value is, [Current values from a SemReg lens](current-evaluation.md)
-states. A reading that its owner publishes as `candidate` is not one. No usable
-value is no fact, no candidate, or one that is not fresh, not available or not
-eligible, whatever its validity. An expired candidate on another path does not
-prevent the end that a withdrawal states.
+states. A reading that its owner publishes as `candidate` is not one. Neither is a
+value with a declared origin, which a document states and no device observed: the
+bridge leaves it out here, whatever its assertion. A conflict that SemReg reports
+between it and an observation is still a conflict. No usable value is no fact, no
+candidate, or one that is not fresh, not available or not eligible, whatever its
+validity. An expired candidate on another path does not prevent the end that a
+withdrawal states.
 
 The path has ended where the snapshot of its asset in the same cut has one of
 these records: the source epoch is retired or another epoch of the source is

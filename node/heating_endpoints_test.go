@@ -2278,6 +2278,12 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 			candidate.CandidateID, evaluation.CandidateID, candidate.Quality.Validity = "candidate-other", "candidate-other", semreg.ValiditySuspect
 			f.Candidates, f.Evaluation = append(f.Candidates, candidate), append(f.Evaluation, evaluation)
 		},
+		"outside the type beside a declared one": func(f *graph.LensFact) {
+			f.Candidates[0].Value = quantityOf("60083", -2, "unit.kelvin")
+			candidate, evaluation := f.Candidates[0], f.Evaluation[0]
+			candidate.CandidateID, evaluation.CandidateID, candidate.Origin.Kind = "candidate-other", "candidate-other", semreg.OriginDeclared
+			f.Candidates, f.Evaluation = append(f.Candidates, candidate), append(f.Evaluation, evaluation)
+		},
 		"outside the type": func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("60083", -2, "unit.kelvin") },
 		"another unit":     func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("50", 0, "unit.watt") },
 	} {

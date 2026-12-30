@@ -120,6 +120,26 @@ func measuredRow(part composition.PartSpec) (composition.AttributeRow, bool) {
 	return composition.AttributeRow{}, false
 }
 
+// observations returns the facts of a resource without the declared candidates of
+// those that feed a Measured part. A document states such a value and no device
+// observed it, whatever its assertion, so it is no measurement. The fact stays
+// published and keeps its conflicts.
+func observations(profile composition.Profile, own []graph.LensFact) []graph.LensFact {
+	own = slices.Clone(own)
+	for _, part := range profile.Parts {
+		row, ok := measuredRow(part)
+		if !ok {
+			continue
+		}
+		for i := range own {
+			if rowKey(row, own[i].Key) {
+				own[i].Candidates = slices.DeleteFunc(slices.Clone(own[i].Candidates), func(c semreg.FactCandidate) bool { return c.Origin.Kind == semreg.OriginDeclared })
+			}
+		}
+	}
+	return own
+}
+
 // measure reads the Measured parts of the resource from its cut. before gives the
 // part as the last cut left it, admitted holds the published elements and snapshots
 // those of the cut. It records the parts that are there now and gives each the value

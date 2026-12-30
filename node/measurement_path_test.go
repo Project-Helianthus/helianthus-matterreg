@@ -710,6 +710,58 @@ func TestACandidateFlowIsNotServed(t *testing.T) {
 	}
 }
 
+// certified makes the candidate a value that a document states about the generator:
+// observed, qualified, promoted and fresh, with a declared origin and no path.
+func certified(candidate *semreg.FactCandidate) {
+	evidence := plantEvidence("certificate")
+	evidence[0].Kind = semreg.EvidenceKindCertification
+	candidate.CandidateID += ":declared"
+	candidate.BindingID, candidate.SourceEpochID, candidate.DriverGeneration = nil, nil, nil
+	candidate.Origin, candidate.Evidence = semreg.OriginRef{OriginID: "origin:declared", Kind: semreg.OriginDeclared, Evidence: evidence}, evidence
+}
+
+// TestADeclaredFlowIsNotServed publishes a declared flow of generator-a through the
+// kernel, beside the observed one and without it. Mutations caught: a declared value
+// served as the measurement, one that makes the observed value ambiguous, one that
+// keeps the part past the end of its path and one that begins a measurement.
+func TestADeclaredFlowIsNotServed(t *testing.T) {
+	s := startFlowSite(t)
+	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
+	var declared semreg.CandidateID
+	s.site.commit(t, s.on, func(b *semreg.PublicationBatch) {
+		candidate := s.site.observe(s.on, "generator-a", flowTemperature, celsius(4500))
+		certified(&candidate)
+		candidate.FreshnessPolicy.FreshForNS, candidate.FreshnessPolicy.RetainForNS = "1000000", "2000000"
+		b.FactUpserts, declared = append(b.FactUpserts, candidate), candidate.CandidateID
+	})
+	if report := s.refresh(); len(report.Values) != 0 {
+		t.Errorf("reported beside the observed flow: %+v", report.Values)
+	}
+	s.there(t, int64(4500))
+
+	s.lose(t)
+	if report := s.refresh(); len(report.Values) != 0 {
+		t.Errorf("reported without the observed flow: %+v", report.Values)
+	}
+	s.there(t, nil)
+
+	on := s.next("epoch:a2", "1")
+	s.site.commit(t, on, func(b *semreg.PublicationBatch) { b.SourceRetirements = append(b.SourceRetirements, "epoch:a1") })
+	report := s.refresh()
+	s.gone(t)
+	if len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-a" {
+		t.Errorf("refused %+v", report.Refused)
+	}
+
+	s.sample(t, on, 4700, func(b *semreg.PublicationBatch) {
+		on.bind(b, "generator-a")
+		b.FactWithdrawals = append(b.FactWithdrawals, declared)
+	})
+	s.refresh()
+	s.there(t, int64(4700))
+	s.other(t, root, sensor)
+}
+
 // TestAWithdrawalOnAnotherPathEndsNothing withdraws the flow of generator-a on a
 // path that never gave its value, while the path that did stays current without a
 // sample, and then on that path. The thermal pack takes no candidate without a
