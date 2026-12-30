@@ -132,6 +132,11 @@ func TestWhatACutSaysOfAMeasurement(t *testing.T) {
 			withdraw(&f.Candidates[0], &f.Evaluation[0])
 			f.Evaluation[0].CandidateRevision = "9"
 		}, measurementRefused},
+		"current beside one at another revision": {second(func(_ *semreg.FactCandidate, e *semreg.EvaluatedFact) { e.CandidateRevision = "9" }), measurementRefused},
+		"current beside one not evaluated": {func(f *graph.LensFact) {
+			second(func(*semreg.FactCandidate, *semreg.EvaluatedFact) {})(f)
+			f.Evaluation = f.Evaluation[:1]
+		}, measurementRefused},
 	} {
 		fact := flowFact("generator-a", "31815")
 		tc.edit(&fact)

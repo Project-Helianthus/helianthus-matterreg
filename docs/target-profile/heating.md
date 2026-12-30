@@ -284,8 +284,9 @@ is `targets/clusters/heatpump/`. The data model has no device type for a boiler
 and no element tells a boiler from a heat pump, so every heat generator composes
 as Heat Pump. The root has no cluster besides Descriptor. The parts belong to the
 one resource. A generator that publishes its measured flow temperature has a
-`flow_water_temperature` part. Where it publishes no other element of the target,
-that part is the only one. The `device_energy_management` part is there only while the
+`flow_water_temperature` part. That part is the only one while the generator
+publishes no electrical power, no electrical energy of the current day and no
+complete set of energy values. An incomplete set brings no part beside it. The `device_energy_management` part is there only while the
 generator publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
 `.minimum_power`, `.maximum_power` and `.opt_out`, the two powers with a stated
 direction. It goes when one of them is no longer published and comes back with
@@ -363,8 +364,9 @@ observation.
 | one usable value | comes, or stays | the value |
 | no usable value, and no record that the path has ended | stays where the measurement has begun | null |
 | no usable value, and a record that the path has ended | goes | |
-| only withdrawn candidates | goes | |
-| a conflict, several usable candidates, a value that is not valid or not representable, or an evaluation that does not match | stays as it is; the report names the refusal | the last one served |
+| only withdrawn candidates, one of them on the path of the last usable value | goes | |
+| only withdrawn candidates, all on other paths | as for no usable value | null while the part stays |
+| a conflict, several usable candidates, a value that is not valid or not representable, or a candidate whose evaluation does not match, also beside a usable one | stays as it is; the report names the refusal | the last one served |
 | no generator | goes with the endpoint | |
 
 What a usable value is, [Current values from a SemReg lens](current-evaluation.md)

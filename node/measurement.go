@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -82,7 +83,8 @@ const (
 	measurementMissing measurement = iota
 	// measurementUsable: one usable value.
 	measurementUsable
-	// measurementWithdrawn: every candidate is withdrawn.
+	// measurementWithdrawn: every candidate is withdrawn. It ends the part where one
+	// of them is of the path that the last usable value was read on.
 	measurementWithdrawn
 	// measurementRefused: the input tells neither a value nor its absence.
 	measurementRefused
@@ -120,7 +122,8 @@ func (r *Resource) measure(profile composition.Profile, admitted map[string]stru
 			}
 		}
 		selector := selectorOf(part.Role, row)
-		state, value, path, err := r.measurementOf(selector, row)
+		was := before(part.Role)
+		state, value, path, err := r.measurementOf(selector, row, was.path)
 		if err != nil {
 			refused = append(refused, ValueRefusal{ResourceID: r.ID, Row: rowName(part.Role, row), Element: row.Element, Reason: err.Error()})
 		}
@@ -134,17 +137,16 @@ func (r *Resource) measure(profile composition.Profile, admitted map[string]stru
 		case measurementWithdrawn:
 			r.measured[part.Role] = presence{}
 		case measurementRefused:
-			r.measured[part.Role] = before(part.Role)
+			r.measured[part.Role] = was
 			if served := last[selector]; served != nil {
 				r.Values[selector] = Value{Value: typed{served}}
 				delete(r.Absent, selector)
 			}
 		default:
-			now := before(part.Role)
-			if now.path.ended(snapshots) {
-				now = presence{}
+			if was.path.ended(snapshots) {
+				was = presence{}
 			}
-			r.measured[part.Role] = now
+			r.measured[part.Role] = was
 		}
 	}
 	return refused
@@ -161,10 +163,11 @@ func (r Resource) isMeasured() bool {
 }
 
 // measurementOf returns what the cut says of the fact of a row, its encoded value
-// and the path that value was read on. A value that cannot be encoded refuses the
-// input. The reader of the facts has reported it, and one given without a lens is
-// reported here.
-func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow) (measurement, Value, sourcePath, error) {
+// and the path that value was read on. last is the path of the last usable value;
+// a withdrawal on other paths alone leaves the value missing. A value that cannot
+// be encoded refuses the input. The reader of the facts has reported it, and one
+// given without a lens is reported here.
+func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow, last sourcePath) (measurement, Value, sourcePath, error) {
 	if r.profile == nil {
 		// Without a lens the values are given as they are.
 		value, ok := r.Values[selector]
@@ -173,6 +176,9 @@ func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow
 		}
 		if _, err := convertRow(row, value.Value); err != nil {
 			return measurementRefused, Value{}, sourcePath{}, err
+		}
+		if number, err := toInt(value.Value); err == nil && row.Round != nil && (number < row.Round.Minimum || number > row.Round.Maximum) {
+			return measurementRefused, Value{}, sourcePath{}, fmt.Errorf("%w: %d to %d", ErrBounds, row.Round.Minimum, row.Round.Maximum)
 		}
 		return measurementUsable, value, sourcePath{}, nil
 	}
@@ -185,6 +191,10 @@ func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow
 			return measurementRefused, Value{}, sourcePath{}, nil
 		}
 		return state, Value{Value: encoded}, pathOf(own[0].AssetID, candidate), nil
+	case measurementWithdrawn:
+		if !slices.ContainsFunc(own[0].Candidates, func(c semreg.FactCandidate) bool { return pathOf(own[0].AssetID, c) == last }) {
+			state = measurementMissing
+		}
 	case measurementRefused:
 		return state, Value{}, sourcePath{}, ErrMeasurement
 	}
@@ -198,12 +208,14 @@ func solelyOf(key semreg.FactKey, resource string) bool {
 
 // measured reads the facts of one measurement: its state and, where it is usable,
 // the one usable candidate. A candidate that its evaluation in the cut reports as
-// expired or unavailable is no value.
+// expired or unavailable is no value. An evaluation that does not match its
+// candidate refuses the input, also beside a usable candidate.
 func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
 	switch {
 	case len(facts) == 0:
 		return measurementMissing, semreg.FactCandidate{}
-	case len(facts) > 1 || len(facts[0].Conflicts) != 0:
+	case len(facts) > 1 || len(facts[0].Conflicts) != 0,
+		slices.ContainsFunc(facts[0].Candidates, func(c semreg.FactCandidate) bool { return !evaluatedOnce(c, facts[0].Evaluation) }):
 		return measurementRefused, semreg.FactCandidate{}
 	}
 	if candidate, ok := currentCandidate(facts); ok {
@@ -212,9 +224,8 @@ func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
 	withdrawn := 0
 	for _, candidate := range facts[0].Candidates {
 		switch {
-		case !evaluatedOnce(candidate, facts[0].Evaluation),
-			candidate.Value != nil && usable(candidate) && evaluated(candidate, facts[0].Evaluation):
-			// The second one: several candidates are usable.
+		case candidate.Value != nil && usable(candidate) && evaluated(candidate, facts[0].Evaluation):
+			// Several candidates are usable.
 			return measurementRefused, semreg.FactCandidate{}
 		case candidate.Quality.Availability == semreg.AvailabilityWithdrawn:
 			withdrawn++
@@ -267,4 +278,27 @@ func (r Resource) partsThere(parts []composition.PartSpec, admitted map[string]s
 		}
 		return !others
 	})
+}
+
+// independent returns the settled parts of the resource. Beside a Measured part
+// that is there, the others stay only while a published fact feeds one of them. The
+// facts of a Complete part that is left out therefore bring no other part.
+func (r Resource) independent(children []*partRows, values map[Selector]any) []*partRows {
+	isMeasured := func(child *partRows) bool { _, ok := r.measured[child.Role]; return ok }
+	if !r.isMeasured() || slices.ContainsFunc(children, func(child *partRows) bool { return !isMeasured(child) && child.stated() }) {
+		return children
+	}
+	return slices.DeleteFunc(children, func(child *partRows) bool {
+		if isMeasured(child) {
+			return false
+		}
+		forget(child, values)
+		return true
+	})
+}
+
+// stated reports whether a published fact feeds a row of the part or of a part
+// below it.
+func (p *partRows) stated() bool {
+	return slices.ContainsFunc(p.Dynamic, func(row dynamicRow) bool { return !row.Absent }) || slices.ContainsFunc(p.Children, (*partRows).stated)
 }

@@ -27,6 +27,8 @@ type published struct {
 	// spoil changes the snapshot that the cuts carry, unread fails every lens.
 	spoil  func(*semreg.Snapshot)
 	unread error
+	// withdrawn are candidates that every lens gives without a value, as withdrawn.
+	withdrawn []semreg.CandidateID
 }
 
 func (p *published) carry(cut driver.SemanticCut) driver.SemanticCut {
@@ -57,7 +59,27 @@ func (p *published) RetrieveLens(_ context.Context, ref graph.CutRef, request gr
 		return graph.LensResult{}, p.unread
 	}
 	request.CutID, request.Members = &ref.CutID, []semreg.Snapshot{p.members[ref.CutID]}
-	return graph.RetrieveLens(p.store, p.catalog, request, semreg.EvaluationContext{EvaluatedAt: plantTime(0), EvaluateMonotonic: p.clock()})
+	result, err := graph.RetrieveLens(p.store, p.catalog, request, semreg.EvaluationContext{EvaluatedAt: plantTime(0), EvaluateMonotonic: p.clock()})
+	return p.withdraw(result), err
+}
+
+func (p *published) withdraw(result graph.LensResult) graph.LensResult {
+	result.Facts = slices.Clone(result.Facts)
+	for i := range result.Facts {
+		fact := &result.Facts[i]
+		fact.Candidates, fact.Evaluation = slices.Clone(fact.Candidates), slices.Clone(fact.Evaluation)
+		for j := range fact.Candidates {
+			if candidate := &fact.Candidates[j]; slices.Contains(p.withdrawn, candidate.CandidateID) {
+				candidate.Value, candidate.Quality.Availability = nil, semreg.AvailabilityWithdrawn
+			}
+		}
+		for j := range fact.Evaluation {
+			if slices.Contains(p.withdrawn, fact.Evaluation[j].CandidateID) {
+				fact.Evaluation[j].EffectiveAvailability = semreg.AvailabilityWithdrawn
+			}
+		}
+	}
+	return result
 }
 
 func (p *published) clock() semreg.MonotonicPoint { return plantClock(fmt.Sprint(p.now)) }
@@ -451,4 +473,29 @@ func TestACandidateFlowIsNotServed(t *testing.T) {
 	if len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-a" {
 		t.Errorf("refused %+v", report.Refused)
 	}
+}
+
+// TestAWithdrawalOnAnotherPathEndsNothing withdraws the flow of generator-a on a
+// path that never gave its value, while the path that did stays current without a
+// sample, and then on that path. The thermal pack takes no candidate without a
+// value, so the lens makes each one withdrawn. Mutations caught: a withdrawal of
+// any path that ends the part, and one of its own path that does not.
+func TestAWithdrawalOnAnotherPathEndsNothing(t *testing.T) {
+	s := startFlowSite(t)
+	own, other := s.on, path{"source:c", "epoch:c1", "1", "binding:c1"}
+	withdraw := func(on path, further ...func(*semreg.PublicationBatch)) {
+		t.Helper()
+		s.sample(t, on, 4600, further...)
+		s.site.withdrawn = append(s.site.withdrawn, s.flow)
+	}
+	s.lose(t)
+	s.refresh()
+	s.there(t, nil)
+	withdraw(other, func(b *semreg.PublicationBatch) { other.bind(b, "generator-a") })
+	s.refresh()
+	s.there(t, nil)
+
+	withdraw(own)
+	s.refresh()
+	s.gone(t)
 }

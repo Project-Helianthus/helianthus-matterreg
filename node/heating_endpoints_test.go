@@ -2268,6 +2268,11 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 		"conflict":         conflict,
 		"suspect":          func(f *graph.LensFact) { f.Candidates[0].Quality.Validity = semreg.ValiditySuspect },
 		"another revision": func(f *graph.LensFact) { f.Evaluation[0].CandidateRevision = "9" },
+		"another revision beside a usable candidate": func(f *graph.LensFact) {
+			candidate, evaluation := f.Candidates[0], f.Evaluation[0]
+			candidate.CandidateID, evaluation.CandidateID, evaluation.CandidateRevision = "candidate-other", "candidate-other", "9"
+			f.Candidates, f.Evaluation = append(f.Candidates, candidate), append(f.Evaluation, evaluation)
+		},
 		"outside the type": func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("60083", -2, "unit.kelvin") },
 		"another unit":     func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("50", 0, "unit.watt") },
 	} {
@@ -2293,8 +2298,9 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 }
 
 // TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply hands Apply values that do
-// not fit the attribute. They bring no sensor and leave the value of one that is
-// there. Mutation caught: a given value taken as usable before its conversion.
+// not fit the attribute or are below its lowest value. They bring no sensor and
+// leave the value of one that is there. Mutations caught: a given value taken as
+// usable before its conversion, and one held to its integer type alone.
 func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 	h := startHeating(t, func(*house) {})
 	generator := func(id string, value any) node.Resource {
@@ -2316,7 +2322,7 @@ func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 	}
 	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)
 	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
-	for _, value := range []any{40000, -32769, "warm"} {
+	for _, value := range []any{40000, -32769, -27316, "-27316", "warm"} {
 		report := apply(generator("generator-a", value), generator("generator-b", value))
 		if len(report.Values) != 2 || report.Values[0].ResourceID != "generator-a" || report.Values[1].ResourceID != "generator-b" ||
 			report.Values[0].Element != flowTemperature || report.Values[1].Element != flowTemperature {
@@ -2330,6 +2336,45 @@ func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 		}
 		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
 	}
-	apply(generator("generator-a", 4700))
-	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4700)})
+	for _, value := range []int{4700, -27315} {
+		apply(generator("generator-a", value))
+		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(value)})
+	}
+}
+
+// TestAnEnergyValueAloneBringsNoPartBesideTheFlow publishes energy values beside
+// the flow of a generator without electrical values. Mutations caught: an
+// incomplete set that brings the power source and the electrical sensor, and a
+// complete set or an electrical value that does not bring them.
+func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
+	const kind, power = "energy.esa.type", "thermal.measurement.electrical_power"
+	h := startHeating(t, func(h *house) { h.flow("generator-a", 4500) })
+	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)
+	expect := func(step string, roles ...string) {
+		t.Helper()
+		want := []uint16{sensor}
+		for _, role := range roles {
+			want = append(want, h.part("generator-a", role))
+		}
+		slices.Sort(want)
+		if got := h.parts(root); h.endpoint("generator-a") != root || !slices.Equal(got, want) {
+			t.Errorf("%s: endpoint %d with the parts %v, want %d with %v", step, h.endpoint("generator-a"), got, root, want)
+		}
+		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+	}
+	values := energyValues("space_heating")
+	h.change(func(h *house) { h.set("generator-a", kind, values[kind]) })
+	expect("the type alone")
+	h.change(func(h *house) { h.set("generator-a", power, quantityOf("5", 2, "unit.watt")) })
+	expect("with its power", heatpump.RolePowerSource, heatpump.RoleElectricalSensor)
+	h.change(func(h *house) { h.set("generator-a", power, nil) })
+	expect("the power gone")
+	h.change(func(h *house) {
+		for element, value := range values {
+			h.set("generator-a", element, value)
+		}
+	})
+	expect("every energy value", heatpump.RolePowerSource, heatpump.RoleElectricalSensor, heatpump.RoleDeviceEnergyMgmt)
+	h.change(func(h *house) { h.set("generator-a", "energy.esa.opt_out", nil) })
+	expect("an incomplete set")
 }

@@ -321,9 +321,9 @@ func (r AttributeRow) ReportName() string {
 // A Measured part has one row that a fact feeds, a nullable one of the resource
 // itself. It is there from the first usable value of that fact until the
 // measurement or the resource is withdrawn or the source path of the last usable
-// value ends, and a missing value in between is null. Such a fact brings no other part: the others are there only while the
-// resource publishes a fact of another element. Only parts of the root can be
-// Measured.
+// value ends, and a missing value in between is null. Such a fact brings no other
+// part: beside a Measured part the others are there only while a published fact
+// feeds one of them. Only parts of the root can be Measured.
 type PartSpec struct {
 	Role         string
 	DeviceTypeID uint32

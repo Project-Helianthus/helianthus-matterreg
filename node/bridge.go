@@ -490,6 +490,7 @@ func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Sel
 	if unknown := settle(rows, r, last, values, report); len(unknown) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
 	}
+	rows.Children = r.independent(rows.Children, values)
 	if err := applyAllLimits(rows, values); err != nil {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: err.Error()}
 	}
