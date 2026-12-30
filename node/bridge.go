@@ -100,6 +100,8 @@ type Resource struct {
 	profile *composition.Profile
 	// measured holds the Measured parts by role; nil before they are read.
 	measured map[string]presence
+	// beside says that its other parts were there when a cut left its asset out.
+	beside bool
 }
 
 // PartReport is the report of one protocol part.
@@ -400,6 +402,9 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.Sem
 	}
 	for part, was := range b.measured {
 		if _, ok := seen[part.resource]; !ok && was.omitted(cut) {
+			if e, ok := b.mounted[part.resource]; ok {
+				was.beside = e.besideMeasured()
+			}
 			begun[part] = was
 		}
 	}
@@ -459,8 +464,9 @@ func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []
 	part := func(role string) measuredPart { return measuredPart{resource: r.ID, kind: r.Kind, role: role} }
 	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[part(role)] }, snapshots)
 	for role, now := range r.measured {
+		r.beside = r.beside || b.measured[part(role)].beside
 		if now.begun {
-			now.asset = r.asset
+			now.asset, now.beside = r.asset, false
 			begun[part(role)] = now
 		}
 	}
@@ -500,7 +506,7 @@ func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Sel
 	if unknown := settle(rows, r, last, values, report); len(unknown) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
 	}
-	rows.Children = r.independent(rows.Children, values)
+	rows.Children = r.independent(rows.Children, last, values)
 	if len(r.measured) > 0 && len(rows.Children) == 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: notFed}
 	}

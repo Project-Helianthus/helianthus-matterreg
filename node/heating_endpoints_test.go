@@ -2399,8 +2399,9 @@ func TestARefusalHandedToApplyKeepsTheLastFlow(t *testing.T) {
 // TestAnEnergyValueAloneBringsNoPartBesideTheFlow publishes energy values beside
 // the flow of a generator without electrical values. Mutations caught: an
 // incomplete set that brings the power source and the electrical sensor, and a
-// complete set or an electrical value that does not bring them. The rule leaves a
-// generator that never had a flow as it was.
+// complete set or an electrical value that does not bring them, a power that is
+// stale from the first that brings them, and one that takes them away when it
+// becomes stale. The rule leaves a generator that never had a flow as it was.
 func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
 	const kind, power = "energy.esa.type", "thermal.measurement.electrical_power"
 	h := startHeating(t, func(h *house) { h.flow("generator-a", 4500) })
@@ -2420,8 +2421,20 @@ func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
 	values := energyValues("space_heating")
 	h.change(func(h *house) { h.set("generator-a", kind, values[kind]) })
 	expect("the type alone")
+	stalePower := func(h *house) {
+		h.set("generator-a", power, quantityOf("5", 2, "unit.watt"))
+		h.stale("generator-a", power)
+	}
+	h.change(stalePower)
+	expect("a power that is stale from the first")
+	h.change(func(*house) {})
+	expect("the power still stale")
 	h.change(func(h *house) { h.set("generator-a", power, quantityOf("5", 2, "unit.watt")) })
 	expect("with its power", heatpump.RolePowerSource, heatpump.RoleElectricalSensor)
+	h.expect(h.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: int64(500000)})
+	h.change(stalePower)
+	expect("the power stale after a value", heatpump.RolePowerSource, heatpump.RoleElectricalSensor)
+	h.expect(h.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: nil})
 	h.change(func(h *house) { h.set("generator-a", power, nil) })
 	expect("the power gone")
 	h.change(func(h *house) {

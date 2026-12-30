@@ -22,8 +22,8 @@ var ErrMeasurement = errors.New("node: the input of the measurement is conflicte
 const notStarted = "no measurement of the resource has had a usable value"
 
 // notFed is the reason of a resource whose measurement has ended and none of whose
-// other parts a published fact feeds.
-const notFed = "the measurement of the resource has ended and no published fact feeds another part"
+// other parts is there.
+const notFed = "the measurement of the resource has ended and no published fact has brought another part"
 
 // measuredPart names the Measured part of one resource.
 type measuredPart struct{ resource, kind, role string }
@@ -31,12 +31,14 @@ type measuredPart struct{ resource, kind, role string }
 // presence tells whether a Measured part is there, whether it has been there since
 // the resource came, the source path its last usable value was read on, the value
 // it serves, nil for null, and the asset of the resource. The value outlives an
-// endpoint that goes because a cut leaves the asset out.
+// endpoint that goes because a cut leaves the asset out, and so does beside, which
+// tells that the other parts of the resource were there then.
 type presence struct {
 	there, begun bool
 	path         sourcePath
 	value        *Value
 	asset        semreg.AssetID
+	beside       bool
 }
 
 // omitted reports whether a cut leaves out the asset of the resource and says that
@@ -317,13 +319,17 @@ func (r Resource) partsThere(parts []composition.PartSpec, admitted map[string]s
 }
 
 // independent returns the settled parts of the resource. Once a Measured part has
-// been there, the others stay only while a published fact feeds one of them. The
-// facts of a Complete part that is left out therefore bring no other part, and the
-// end of the measurement brings none either.
-func (r Resource) independent(children []*partRows, values map[Selector]any) []*partRows {
+// been there, the others come only with a value that a published fact gives one of
+// them, and stay only while a published fact feeds one of them. A fact without a
+// usable value and the facts of a Complete part that is left out therefore bring no
+// other part, and the end of the measurement brings none either. last holds the
+// values served last, which tell the parts that are there.
+func (r Resource) independent(children []*partRows, last, values map[Selector]any) []*partRows {
 	isMeasured := func(child *partRows) bool { _, ok := r.measured[child.Role]; return ok }
 	begun := r.anyMeasured(func(part presence) bool { return part.begun })
-	if !begun || slices.ContainsFunc(children, func(child *partRows) bool { return !isMeasured(child) && child.stated() }) {
+	if !begun || slices.ContainsFunc(children, func(child *partRows) bool {
+		return !isMeasured(child) && (child.valued(values) || (child.stated() && (r.beside || child.servedIn(last))))
+	}) {
 		return children
 	}
 	return slices.DeleteFunc(children, func(child *partRows) bool {
@@ -339,4 +345,21 @@ func (r Resource) independent(children []*partRows, values map[Selector]any) []*
 // below it.
 func (p *partRows) stated() bool {
 	return slices.ContainsFunc(p.Dynamic, func(row dynamicRow) bool { return !row.Absent }) || slices.ContainsFunc(p.Children, (*partRows).stated)
+}
+
+// valued reports whether a published fact gives a row of the part or of a part
+// below it a value other than null.
+func (p *partRows) valued(values map[Selector]any) bool {
+	return slices.ContainsFunc(p.Dynamic, func(row dynamicRow) bool { return !row.Absent && values[row.Selector] != nil }) ||
+		slices.ContainsFunc(p.Children, func(child *partRows) bool { return child.valued(values) })
+}
+
+// servedIn reports whether the values served last hold a row of the part.
+func (p *partRows) servedIn(last map[Selector]any) bool {
+	return slices.ContainsFunc(p.Dynamic, func(row dynamicRow) bool { _, ok := last[row.Selector]; return ok })
+}
+
+// besideMeasured reports whether the endpoint has a part that is not Measured.
+func (e *entry) besideMeasured() bool {
+	return slices.ContainsFunc(e.rows.Children, func(child *partRows) bool { _, ok := e.resource.measured[child.Role]; return !ok })
 }

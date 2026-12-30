@@ -284,11 +284,13 @@ is `targets/clusters/heatpump/`. The data model has no device type for a boiler
 and no element tells a boiler from a heat pump, so every heat generator composes
 as Heat Pump. The root has no cluster besides Descriptor. The parts belong to the
 one resource. A generator that publishes its measured flow temperature has a
-`flow_water_temperature` part. That part is the only one while the generator
-publishes no electrical power, no electrical energy of the current day and no
-complete set of energy values. An incomplete set brings no part beside it. This
-rule also holds after the flow measurement has ended: a generator that then has
-none of these values has no endpoint. The `device_energy_management` part is there only while the
+`flow_water_temperature` part. That part is the only one until the electrical
+power, the electrical energy of the current day or a complete set of energy values
+gives an attribute a value. A power that is already stale when it is first
+published and an incomplete set bring no part beside it. The other parts then stay
+while the generator publishes one of these, with null for a power or an energy
+without a usable value. This rule also holds after the flow measurement has ended:
+a generator that then has none of the other parts has no endpoint. The `device_energy_management` part is there only while the
 generator publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
 `.minimum_power`, `.maximum_power` and `.opt_out`, the two powers with a stated
 direction. It goes when one of them is no longer published and comes back with

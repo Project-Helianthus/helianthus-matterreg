@@ -527,6 +527,53 @@ func TestACutWithoutTheAssetKeepsTheMeasurement(t *testing.T) {
 	s.gone(t)
 }
 
+// TestAStalePowerStaysThroughACutWithoutTheAsset lets the power of generator-a grow
+// stale beside its flow and leaves the asset out of partial cuts. The electrical
+// parts come back with null where they were there before, and a power that was stale
+// from the first still brings none. Mutations caught: parts that a partial cut takes
+// away, and a stale power that such a cut turns into one that brings them.
+func TestAStalePowerStaysThroughACutWithoutTheAsset(t *testing.T) {
+	for name, had := range map[string]bool{"after a value": true, "stale from the first": false} {
+		t.Run(name, func(t *testing.T) {
+			s := startFlowSite(t)
+			power := path{"source:p", "epoch:p1", "1", "binding:p1"}
+			s.site.commit(t, power, func(b *semreg.PublicationBatch) {
+				power.bind(b, "generator-a")
+				b.FactUpserts = append(b.FactUpserts, s.site.observe(power, "generator-a", "thermal.measurement.electrical_power", quantityOf("500", 0, "unit.watt")))
+			})
+			want := 1
+			if had {
+				s.refresh()
+				s.expect(s.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: int64(500000)})
+				want = 3
+			}
+			s.site.now += 200
+			s.replace(t, 4600)
+			check := func() {
+				t.Helper()
+				s.refresh()
+				s.there(t, int64(4600))
+				if got := s.parts(s.root); len(got) != want {
+					t.Fatalf("parts %v, want %d", got, want)
+				}
+				if had {
+					s.expect(s.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: nil})
+				}
+			}
+			check()
+			for range 2 {
+				s.site.omit(t, graph.CutPartial)
+				s.refresh()
+				s.gone(t)
+			}
+			for range 2 {
+				s.site.commit(t, s.on, func(*semreg.PublicationBatch) {})
+				check()
+			}
+		})
+	}
+}
+
 // TestAnEvaluatedLossIsNoEndOfThePath lets the sample grow old on a path that
 // stays current. The evaluations are those of SemReg. Mutation caught: a sample
 // that is stale or expired taken as the end of its path.
