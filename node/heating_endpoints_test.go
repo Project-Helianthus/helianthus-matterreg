@@ -2347,6 +2347,55 @@ func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 	}
 }
 
+// TestARefusalHandedToApplyKeepsTheLastFlow hands Apply a flow that its caller has
+// refused, without a value and beside one. The refusal is reported once, brings no
+// sensor and leaves the value of one that is there. Mutations caught: such a refusal
+// taken as a missing value, one read only where a value is given, one reported twice
+// and the refusal of another element taken as one of the flow.
+func TestARefusalHandedToApplyKeepsTheLastFlow(t *testing.T) {
+	const power = "thermal.measurement.electrical_power"
+	h := startHeating(t, func(*house) {})
+	generator := func(id string, value any, refused ...string) node.Resource {
+		r := node.Resource{ID: id, Kind: generatorKind, Elements: []string{flowTemperature}}
+		if value != nil {
+			r.Values = map[node.Selector]node.Value{{PartRole: heatpump.RoleFlowTemperature, ClusterID: clusterTemperature}: {Value: value}}
+		}
+		for _, element := range refused {
+			r.ValueRefusals = append(r.ValueRefusals, node.ValueRefusal{ResourceID: id, Row: "synthetic", Element: element, Reason: "refused by the caller"})
+		}
+		return r
+	}
+	apply := func(resources ...node.Resource) node.Report {
+		t.Helper()
+		report, err := h.bridge.Apply(h.ctx, resources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	apply(generator("generator-a", 4500))
+	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)
+	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+	for name, value := range map[string]any{"no value": nil, "a value": 4700, "a value outside the type": 40000} {
+		report := apply(generator("generator-a", value, flowTemperature), generator("generator-b", value, flowTemperature))
+		if len(report.Values) != 2 || report.Values[0].ResourceID != "generator-a" || report.Values[1].ResourceID != "generator-b" ||
+			report.Values[0].Reason != "refused by the caller" || report.Values[1].Reason != "refused by the caller" {
+			t.Errorf("%s: reported %+v", name, report.Values)
+		}
+		if h.serves("generator-b") || len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-b" {
+			t.Errorf("%s began a measurement: %+v", name, report.Refused)
+		}
+		if h.endpoint("generator-a") != root || h.part("generator-a", heatpump.RoleFlowTemperature) != sensor {
+			t.Fatalf("%s moved the sensor", name)
+		}
+		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+	}
+	apply(generator("generator-a", 4700, power))
+	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4700)})
+	apply(generator("generator-a", nil))
+	h.expect(sensor, clusterTemperature, map[uint32]any{0: nil})
+}
+
 // TestAnEnergyValueAloneBringsNoPartBesideTheFlow publishes energy values beside
 // the flow of a generator without electrical values. Mutations caught: an
 // incomplete set that brings the power source and the electrical sensor, and a

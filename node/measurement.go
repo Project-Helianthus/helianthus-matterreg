@@ -186,10 +186,14 @@ func (r Resource) anyMeasured(is func(presence) bool) bool {
 // measurementOf returns what the cut says of the fact of a row, its encoded value
 // and the path that value was read on. last is the path of the last usable value.
 // A value that cannot be encoded refuses the input. The reader of the facts has
-// reported it, and one given without a lens is reported here.
+// reported it, as has one that hands over a resource without a lens and names it in
+// ValueRefusals; any other value given without a lens is reported here.
 func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow, last sourcePath) (measurement, Value, sourcePath, error) {
 	if r.profile == nil {
-		// Without a lens the values are given as they are.
+		// Without a lens the values and their refusals are given as they are.
+		if slices.ContainsFunc(r.ValueRefusals, func(refused ValueRefusal) bool { return refused.Element == row.Element }) {
+			return measurementRefused, Value{}, sourcePath{}, nil
+		}
 		value, ok := r.Values[selector]
 		if !ok || value.Null {
 			return measurementMissing, Value{}, sourcePath{}, nil
