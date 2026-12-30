@@ -2291,3 +2291,45 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 	h.change(func(h *house) { h.flow("generator-a", 4700) })
 	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4700)})
 }
+
+// TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply hands Apply values that do
+// not fit the attribute. They bring no sensor and leave the value of one that is
+// there. Mutation caught: a given value taken as usable before its conversion.
+func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
+	h := startHeating(t, func(*house) {})
+	generator := func(id string, value any) node.Resource {
+		return node.Resource{
+			ID: id, Kind: generatorKind, Elements: []string{flowTemperature},
+			Values: map[node.Selector]node.Value{{PartRole: heatpump.RoleFlowTemperature, ClusterID: clusterTemperature}: {Value: value}},
+		}
+	}
+	apply := func(resources ...node.Resource) node.Report {
+		t.Helper()
+		report, err := h.bridge.Apply(h.ctx, resources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if report := apply(generator("generator-a", 4500)); len(report.Values) != 0 || len(report.Refused) != 0 {
+		t.Fatalf("report %+v", report)
+	}
+	root, sensor := h.endpoint("generator-a"), h.part("generator-a", heatpump.RoleFlowTemperature)
+	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+	for _, value := range []any{40000, -32769, "warm"} {
+		report := apply(generator("generator-a", value), generator("generator-b", value))
+		if len(report.Values) != 2 || report.Values[0].ResourceID != "generator-a" || report.Values[1].ResourceID != "generator-b" ||
+			report.Values[0].Element != flowTemperature || report.Values[1].Element != flowTemperature {
+			t.Errorf("%v: reported %+v", value, report.Values)
+		}
+		if h.serves("generator-b") || len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-b" {
+			t.Errorf("%v began a measurement: %+v", value, report.Refused)
+		}
+		if h.endpoint("generator-a") != root || h.part("generator-a", heatpump.RoleFlowTemperature) != sensor {
+			t.Fatalf("%v moved the sensor", value)
+		}
+		h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4500)})
+	}
+	apply(generator("generator-a", 4700))
+	h.expect(sensor, clusterTemperature, map[uint32]any{0: int64(4700)})
+}

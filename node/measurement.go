@@ -161,15 +161,20 @@ func (r Resource) isMeasured() bool {
 }
 
 // measurementOf returns what the cut says of the fact of a row, its encoded value
-// and the path that value was read on. A value that cannot be encoded refuses the input; the reader of the facts
-// has reported it.
+// and the path that value was read on. A value that cannot be encoded refuses the
+// input. The reader of the facts has reported it, and one given without a lens is
+// reported here.
 func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow) (measurement, Value, sourcePath, error) {
 	if r.profile == nil {
 		// Without a lens the values are given as they are.
-		if value, ok := r.Values[selector]; ok && !value.Null {
-			return measurementUsable, value, sourcePath{}, nil
+		value, ok := r.Values[selector]
+		if !ok || value.Null {
+			return measurementMissing, Value{}, sourcePath{}, nil
 		}
-		return measurementMissing, Value{}, sourcePath{}, nil
+		if _, err := convertRow(row, value.Value); err != nil {
+			return measurementRefused, Value{}, sourcePath{}, err
+		}
+		return measurementUsable, value, sourcePath{}, nil
 	}
 	own := slices.DeleteFunc(matching(row, r.facts.own), func(fact graph.LensFact) bool { return !solelyOf(fact.Key, r.ID) })
 	state, candidate := measured(own)
