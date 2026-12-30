@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"sort"
@@ -18,11 +19,139 @@ import (
 	"github.com/Project-Helianthus/helianthus-matterreg/node"
 	"github.com/Project-Helianthus/helianthus-matterreg/node/nodetest"
 	"github.com/Project-Helianthus/helianthus-matterreg/publication"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/catalog"
+	"github.com/Project-Helianthus/helianthus-matterreg/targets/clusters/batterystorage"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/pilot"
 )
 
 const dimension = "synthetic.dimension"
+
+func publishBatteryEvaluationCut(t *testing.T, p *plant, freshFor, revision semreg.Uint64, wantFreshness semreg.Freshness) {
+	t.Helper()
+	snapshot, err := p.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := []semreg.DefinitionID{"storage.state.soc", "storage.pack.voltage"}
+	for i := range snapshot.Facts {
+		envelope := &snapshot.Facts[i]
+		if !slices.Contains(measured, envelope.Key.FactID) || *envelope.Key.Dimensions[0].Value.Text != packID {
+			continue
+		}
+		candidate := &envelope.Candidates[0]
+		candidate.Quality.Freshness = semreg.FreshnessUnknown
+		candidate.Times.SourceAt = ptrOf(plantTime(-1))
+		candidate.FreshnessPolicy.FreshForNS = freshFor
+		candidate.Revision, envelope.Revision = revision, revision
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	var body plantObject
+	if err := decoder.Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	delete(body, "snapshot_id")
+	digest, err := semreg.DigestRecord(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.SnapshotID = semreg.SnapshotID(digest)
+	members := []semreg.Snapshot{snapshot}
+	cut, err := graph.AssembleCut(members, p.catalog, graph.CutComplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.store.Retain(cut, members, p.catalog); err != nil {
+		t.Fatal(err)
+	}
+	ref := graph.CutRef{CutID: cut.ID(), Completeness: graph.CutComplete}
+	p.members[ref.CutID] = snapshot
+	p.commits = append(p.commits, ref)
+
+	request := electricalLenses()[4]
+	request.Entry.Resource = packID
+	lens, err := p.RetrieveLens(t.Context(), ref, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAvailability := semreg.AvailabilityAvailable
+	if wantFreshness == semreg.FreshnessStale {
+		wantAvailability = semreg.AvailabilityDegraded
+	}
+	for _, element := range measured {
+		index := slices.IndexFunc(lens.Facts, func(f graph.LensFact) bool { return f.Subject == packID && f.Key.FactID == element })
+		if index < 0 {
+			t.Fatalf("no lens fact for %s", element)
+		}
+		fact := lens.Facts[index]
+		candidate := fact.Candidates[0]
+		if candidate.Quality.Freshness != semreg.FreshnessUnknown || candidate.Times.SourceAt == nil || candidate.Times.ReceiptMonotonic != plantClock("5") {
+			t.Fatalf("%s lost original freshness or timing: %+v", element, candidate)
+		}
+		want := semreg.EvaluatedFact{CandidateID: candidate.CandidateID, CandidateRevision: revision, Freshness: wantFreshness, EffectiveAvailability: wantAvailability}
+		if len(fact.Candidates) != 1 || !slices.Equal(fact.Evaluation, []semreg.EvaluatedFact{want}) {
+			t.Fatalf("%s evaluation %+v, want %+v", element, fact.Evaluation, want)
+		}
+	}
+}
+
+func TestBatteryReadsUseCurrentLensEvaluation(t *testing.T) {
+	const otherPack = "pack-b"
+	p := newPlant(t)
+	p.add("site", "resource.site", "")
+	p.pack(packID)
+	p.pack(otherPack)
+	p.set(otherPack, "storage.state.soc", quantityOf("4", -1, "unit.ratio"))
+	p.set(otherPack, "storage.pack.voltage", quantityOf("48", 0, "unit.volt"))
+	publishBatteryEvaluationCut(t, p, "30", "1", semreg.FreshnessFresh)
+
+	source, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t)
+	cfg := nodetest.Config(f.Dir)
+	cfg.Input, cfg.Profiles = p, source.Profiles()
+	cfg.Roster = []publication.Row{
+		{Element: "storage.state.soc", Kind: "attribute", Disposition: publication.Transformed},
+		{Element: "storage.pack.voltage", Kind: "attribute", Disposition: publication.Transformed},
+	}
+	lenses := electricalLenses()
+	cfg.Lens, cfg.Join = lenses[0], lenses[1:]
+	bridge, err := node.NewWith(cfg, f.Launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := bounded(t)
+	if err := bridge.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, pair := f.Commission(ctx)
+	read := &heating{t: t, ctx: ctx, site: f.Site, pair: pair, bridge: bridge}
+	percent, voltage := read.part(packID, batterystorage.RolePowerSourceBattery), read.part(packID, batterystorage.RoleElectricalSensorDC)
+	otherPercent, otherVoltage := read.part(otherPack, batterystorage.RolePowerSourceBattery), read.part(otherPack, batterystorage.RoleElectricalSensorDC)
+	// 0.645 ratio is 129 half-percent units. 51.2 V is 51,200 mV.
+	read.expect(percent, clusterPowerSrc, map[uint32]any{0x0C: uint64(129)})
+	read.expect(voltage, clusterElecPwr, map[uint32]any{4: int64(51200)})
+
+	// The new revision has a stricter owner policy and keeps the original receipt.
+	publishBatteryEvaluationCut(t, p, "2", "2", semreg.FreshnessStale)
+	if _, err := bridge.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	read.expect(percent, clusterPowerSrc, map[uint32]any{0x0C: nil})
+	read.expect(voltage, clusterElecPwr, map[uint32]any{4: nil})
+	read.expect(otherPercent, clusterPowerSrc, map[uint32]any{0x0C: uint64(80)})
+	read.expect(otherVoltage, clusterElecPwr, map[uint32]any{4: int64(48000)})
+}
 
 func zoneItem(id string, kelvin *string) nodetest.Item {
 	item := nodetest.Item{ID: id, Kind: nodetest.KindZone}

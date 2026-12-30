@@ -107,7 +107,7 @@ func (b *Bridge) applyCut(ctx context.Context, input driver.SemanticInput, cut d
 	if err := cut.Validate(); err != nil {
 		return Report{}, err
 	}
-	resources, err := b.readResources(ctx, input, cut.Ref, b.devicesOf(cut))
+	resources, err := b.readCutResources(ctx, input, cut.Ref, b.devicesOf(cut), false)
 	if err != nil {
 		return Report{}, err
 	}
@@ -129,7 +129,13 @@ func (b *Bridge) devicesOf(cut driver.SemanticCut) []semreg.ResourceID {
 	return slices.Compact(devices)
 }
 
-// readResources reads the live resources of one cut. The configured lens says
+// readResources plans the observations used by commands with their existing
+// requirement for publication-time freshness.
+func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef, devices []semreg.ResourceID) ([]Resource, error) {
+	return b.readCutResources(ctx, input, ref, devices, true)
+}
+
+// readCutResources reads the live resources of one cut. The configured lens says
 // how they are contained. A device of the cut that it does not reach from its
 // roots is read with it from the device itself, so that the containment around
 // that device is known too. The further lenses are read from the same cut and
@@ -141,7 +147,7 @@ func (b *Bridge) devicesOf(cut driver.SemanticCut) []semreg.ResourceID {
 // relations, so its roots do not lead to every such resource. A device that the
 // roots of the configured lens do not lead to is then read in this way with
 // every further lens, after all of the others.
-func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef, devices []semreg.ResourceID) ([]Resource, error) {
+func (b *Bridge) readCutResources(ctx context.Context, input driver.SemanticInput, ref graph.CutRef, devices []semreg.ResourceID, forCommand bool) ([]Resource, error) {
 	lens, unrelated, err := b.readContainment(ctx, input, ref, devices)
 	if err != nil {
 		return nil, err
@@ -194,11 +200,29 @@ func (b *Bridge) readResources(ctx context.Context, input driver.SemanticInput, 
 			return nil, err
 		}
 	}
+	if forCommand {
+		lens.Facts = commandEvaluations(lens.Facts)
+		joined.Facts = commandEvaluations(joined.Facts)
+	}
 	out := b.resourcesOf(lens, joined)
 	for i := range out {
 		out[i].unrelated = unrelated[semreg.ResourceID(out[i].ID)]
 	}
 	return out, nil
+}
+
+// commandEvaluations limits the observations available to commands without
+// changing the original candidates or the input's lens results.
+func commandEvaluations(facts []graph.LensFact) []graph.LensFact {
+	out := slices.Clone(facts)
+	for i, fact := range facts {
+		out[i].Evaluation = slices.DeleteFunc(slices.Clone(fact.Evaluation), func(item semreg.EvaluatedFact) bool {
+			return !slices.ContainsFunc(fact.Candidates, func(candidate semreg.FactCandidate) bool {
+				return candidate.CandidateID == item.CandidateID && candidate.Quality.Freshness == semreg.FreshnessFresh
+			})
+		})
+	}
+	return out
 }
 
 // readContainment reads the configured lens, and from each device it has not
@@ -244,30 +268,33 @@ func (b *Bridge) readContainment(ctx context.Context, input driver.SemanticInput
 	return lens, unrelated, nil
 }
 
-// joinFacts adds the facts of the further lenses to those of the first one. Two
-// lenses that carry one plane both hold its facts, so a fact is kept once.
+// joinFacts adds the facts of the further lenses to those of the first one.
+// A repeated fact is kept once. Disagreement leaves it without an evaluation.
 func joinFacts(first, further []graph.LensFact) []graph.LensFact {
 	type subject struct {
 		asset    semreg.AssetID
 		resource semreg.ResourceID
 		fact     semreg.DefinitionID
 	}
-	known := map[subject][]semreg.FactKey{}
-	add := func(fact graph.LensFact) bool {
-		of := subject{fact.AssetID, fact.Subject, fact.Key.FactID}
-		if slices.ContainsFunc(known[of], func(key semreg.FactKey) bool { return reflect.DeepEqual(key, fact.Key) }) {
-			return false
-		}
-		known[of] = append(known[of], fact.Key)
-		return true
-	}
-	for _, fact := range first {
-		add(fact)
-	}
-	out := slices.Clip(first)
-	for _, fact := range further {
-		if add(fact) {
-			out = append(out, fact)
+	known := map[subject][]int{}
+	var out []graph.LensFact
+	for _, group := range [][]graph.LensFact{first, further} {
+		for _, fact := range group {
+			of := subject{fact.AssetID, fact.Subject, fact.Key.FactID}
+			indexes := known[of]
+			match := slices.IndexFunc(indexes, func(i int) bool { return reflect.DeepEqual(out[i].Key, fact.Key) })
+			if match < 0 {
+				known[of] = append(indexes, len(out))
+				out = append(out, fact)
+				continue
+			}
+			prior := &out[indexes[match]]
+			if !reflect.DeepEqual(*prior, fact) {
+				prior.Evaluation = nil
+				if len(prior.Conflicts) == 0 {
+					prior.Conflicts = fact.Conflicts
+				}
+			}
 		}
 	}
 	return out
@@ -279,6 +306,9 @@ func readLens(ctx context.Context, input driver.SemanticInput, ref graph.CutRef,
 		result, err := input.RetrieveLens(ctx, ref, request)
 		if err != nil {
 			return graph.LensResult{}, err
+		}
+		if result.Cut.CutID != ref.CutID {
+			return graph.LensResult{}, fmt.Errorf("node: lens %s returned cut %s, expected %s", request.Lens, result.Cut.CutID, ref.CutID)
 		}
 		if page == 0 {
 			all = result
@@ -767,8 +797,8 @@ func matching(row composition.AttributeRow, facts []graph.LensFact) []graph.Lens
 }
 
 // currentCandidate is the one usable candidate of the facts that state a row: an
-// observed, qualified, promoted, good, available and fresh candidate that the
-// evaluation also reports fresh and available. No usable value, a conflict or
+// observed, qualified, promoted, good and available candidate that its current
+// evaluation reports fresh and available. No usable value, a conflict or
 // more than one candidate is unknown.
 func currentCandidate(facts []graph.LensFact) (semreg.FactCandidate, bool) {
 	var found []semreg.FactCandidate
@@ -777,7 +807,7 @@ func currentCandidate(facts []graph.LensFact) (semreg.FactCandidate, bool) {
 			return semreg.FactCandidate{}, false
 		}
 		for _, candidate := range fact.Candidates {
-			if candidate.Value != nil && usable(candidate) && evaluated(candidate.CandidateID, fact.Evaluation) {
+			if candidate.Value != nil && usable(candidate) && evaluated(candidate, fact.Evaluation) {
 				found = append(found, candidate)
 			}
 		}
@@ -816,14 +846,20 @@ func usable(candidate semreg.FactCandidate) bool {
 	q := candidate.Quality
 	return q.Assertion == semreg.AssertionObserved && q.Qualification == semreg.QualificationQualified &&
 		q.Promotion == semreg.PromotionPromoted && q.Validity == semreg.ValidityGood &&
-		q.Availability == semreg.AvailabilityAvailable && q.Freshness == semreg.FreshnessFresh
+		q.Availability == semreg.AvailabilityAvailable
 }
 
-func evaluated(id semreg.CandidateID, items []semreg.EvaluatedFact) bool {
+func evaluated(candidate semreg.FactCandidate, items []semreg.EvaluatedFact) bool {
+	found := false
 	for _, item := range items {
-		if item.CandidateID == id {
-			return item.Freshness == semreg.FreshnessFresh && item.EffectiveAvailability == semreg.AvailabilityAvailable
+		if item.CandidateID != candidate.CandidateID {
+			continue
 		}
+		if found || item.CandidateRevision != candidate.Revision || item.Freshness != semreg.FreshnessFresh ||
+			item.EffectiveAvailability != semreg.AvailabilityAvailable {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
