@@ -366,17 +366,18 @@ observation.
 | one usable value | comes, or stays | the value |
 | no usable value, and no record that the path has ended | stays where the measurement has begun | null |
 | no usable value, and a record that the path has ended | goes | |
-| only withdrawn candidates, one of them on the path of the last usable value | goes | |
-| only withdrawn candidates, all on other paths | as for no usable value | null while the part stays |
-| a conflict, several usable candidates, or a value that is not valid or not representable | stays as it is; the report names the refusal | the last one served |
+| no usable value, and on the path of the last usable value only withdrawn candidates | goes | |
+| withdrawn candidates on other paths alone | as for no usable value | null while the part stays |
+| a conflict, several usable candidates, or a current value that is not valid or not representable | stays as it is; the report names the refusal | the last one served |
 | a usable candidate beside one whose evaluation does not match, or beside one that only its validity keeps from being usable | stays as it is; the report names the refusal | the last one served |
 | no generator | goes with the endpoint | |
-| no snapshot of the generator's asset, in a partial cut | goes with the endpoint; the measurement and its path are kept | |
+| no snapshot of the generator's asset, in a partial cut | goes with the endpoint; the measurement, its path and its last value are kept | |
 
 What a usable value is, [Current values from a SemReg lens](current-evaluation.md)
 states. A reading that its owner publishes as `candidate` is not one. No usable
 value is no fact, no candidate, or one that is not fresh, not available or not
-eligible.
+eligible, whatever its validity. An expired candidate on another path does not
+prevent the end that a withdrawal states.
 
 The path has ended where the snapshot of its asset in the same cut has one of
 these records: the source epoch is retired or another epoch of the source is
@@ -387,7 +388,8 @@ not validate changes nothing.
 
 A partial cut that leaves the asset of the generator out says nothing of the
 measurement. When the asset is back without a value, the part is there again with
-null, unless that cut states the end of the path. In a complete cut without the
+null, unless that cut states the end of the path. When it is back with a refused
+input, the part is there again with the value it served last. In a complete cut without the
 asset there is no generator, and the measurement has ended.
 
 A part whose measurement has ended comes back only with a new usable value, and

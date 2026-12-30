@@ -546,6 +546,76 @@ func TestAnEvaluatedLossIsNoEndOfThePath(t *testing.T) {
 	}
 }
 
+// TestASuspectSampleHoldsTheValueUntilItExpires publishes a suspect sample alone on
+// a path that stays current. While it is current the input is refused; once SemReg
+// evaluates it as stale or expired there is no value. Mutation caught: an old sample
+// that is not valid taken as a fresh refusal, which keeps the previous value.
+func TestASuspectSampleHoldsTheValueUntilItExpires(t *testing.T) {
+	for name, age := range map[string]int{"stale": 200, "expired": 2000} {
+		t.Run(name, func(t *testing.T) {
+			s := startFlowSite(t)
+			last := s.flow
+			s.sample(t, s.on, 5200, func(b *semreg.PublicationBatch) {
+				b.FactUpserts[0].Quality.Validity = semreg.ValiditySuspect
+				b.FactWithdrawals = append(b.FactWithdrawals, last)
+			})
+			if report := s.refresh(); len(report.Values) != 1 {
+				t.Errorf("reported %+v", report.Values)
+			}
+			s.there(t, int64(4500))
+
+			s.site.now += age
+			s.site.commit(t, s.on, func(*semreg.PublicationBatch) {})
+			if report := s.refresh(); len(report.Values) != 0 {
+				t.Errorf("reported %+v", report.Values)
+			}
+			s.there(t, nil)
+		})
+	}
+}
+
+// TestARefusedReturnKeepsTheLastValue leaves the asset of the generators out of a
+// partial cut and brings it back with a refused flow: two samples in conflict, or a
+// suspect one. Mutations caught: a last value that goes with the endpoint, and one
+// kept past a cut that had no value.
+func TestARefusedReturnKeepsTheLastValue(t *testing.T) {
+	for name, refuse := range map[string]func(*testing.T, *flowSite){
+		"conflicted": func(t *testing.T, s *flowSite) { s.sample(t, s.on, 5200) },
+		"suspect": func(t *testing.T, s *flowSite) {
+			last := s.flow
+			s.sample(t, s.on, 5200, func(b *semreg.PublicationBatch) {
+				b.FactUpserts[0].Quality.Validity = semreg.ValiditySuspect
+				b.FactWithdrawals = append(b.FactWithdrawals, last)
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startFlowSite(t)
+			s.site.omit(t, graph.CutPartial)
+			s.refresh()
+			s.gone(t)
+			s.site.omit(t, graph.CutPartial)
+			s.refresh()
+			refuse(t, s)
+			if report := s.refresh(); len(report.Values) != 1 || report.Values[0].ResourceID != "generator-a" {
+				t.Errorf("reported %+v", report.Values)
+			}
+			s.there(t, int64(4500))
+		})
+	}
+	t.Run("after a cut without a value", func(t *testing.T) {
+		s := startFlowSite(t)
+		s.lose(t)
+		s.refresh()
+		s.there(t, nil)
+		s.site.omit(t, graph.CutPartial)
+		s.refresh()
+		s.sample(t, s.on, 5200, func(b *semreg.PublicationBatch) { b.FactUpserts[0].Quality.Validity = semreg.ValiditySuspect })
+		s.refresh()
+		s.there(t, nil)
+	})
+}
+
 // TestAFailedCutEndsNothing gives the bridge a cut that states the end of the path
 // and cannot be admitted. Mutation caught: an end read before the cut is admitted.
 func TestAFailedCutEndsNothing(t *testing.T) {
@@ -614,6 +684,25 @@ func TestAWithdrawalOnAnotherPathEndsNothing(t *testing.T) {
 	s.there(t, nil)
 
 	withdraw(own)
+	s.refresh()
+	s.gone(t)
+}
+
+// TestAnExpiredSampleOfAnotherPathPreventsNoWithdrawal withdraws the flow of
+// generator-a on the path that gave its value, while another path has only an
+// expired sample. Mutation caught: an end that every candidate has to state.
+func TestAnExpiredSampleOfAnotherPathPreventsNoWithdrawal(t *testing.T) {
+	s := startFlowSite(t)
+	own, other := s.on, path{"source:c", "epoch:c1", "1", "binding:c1"}
+	first := s.flow
+	s.sample(t, other, 4500, func(b *semreg.PublicationBatch) { other.bind(b, "generator-a") })
+	s.site.now += 2000
+	s.sample(t, own, 4500, func(b *semreg.PublicationBatch) { b.FactWithdrawals = append(b.FactWithdrawals, first) })
+	s.refresh()
+	s.there(t, int64(4500))
+
+	s.site.withdrawn = append(s.site.withdrawn, s.flow)
+	s.site.commit(t, own, func(*semreg.PublicationBatch) {})
 	s.refresh()
 	s.gone(t)
 }

@@ -29,11 +29,13 @@ const notFed = "the measurement of the resource has ended and no published fact 
 type measuredPart struct{ resource, kind, role string }
 
 // presence tells whether a Measured part is there, whether it has been there since
-// the resource came, the source path its last usable value was read on and the
-// asset of the resource.
+// the resource came, the source path its last usable value was read on, the value
+// it serves, nil for null, and the asset of the resource. The value outlives an
+// endpoint that goes because a cut leaves the asset out.
 type presence struct {
 	there, begun bool
 	path         sourcePath
+	value        *Value
 	asset        semreg.AssetID
 }
 
@@ -97,8 +99,8 @@ const (
 	measurementMissing measurement = iota
 	// measurementUsable: one usable value.
 	measurementUsable
-	// measurementWithdrawn: every candidate is withdrawn. It ends the part where one
-	// of them is of the path that the last usable value was read on.
+	// measurementWithdrawn: no usable value, and the path that the last usable value
+	// was read on has withdrawn candidates alone. It ends the part.
 	measurementWithdrawn
 	// measurementRefused: the input tells neither a value nor its absence.
 	measurementRefused
@@ -117,12 +119,12 @@ func measuredRow(part composition.PartSpec) (composition.AttributeRow, bool) {
 }
 
 // measure reads the Measured parts of the resource from its cut. before gives the
-// part as the last cut left it, admitted holds the published elements, snapshots
-// those of the cut and last the values served last. It records the parts that are
-// there now and gives each the value of the cut, null without one and the last one
-// where the input is refused. A part without a value goes where the cut states the
-// end of the path it was read on. It returns the refused inputs.
-func (r *Resource) measure(profile composition.Profile, admitted map[string]struct{}, before func(role string) presence, snapshots []semreg.Snapshot, last map[Selector]any) []ValueRefusal {
+// part as the last cut left it, admitted holds the published elements and snapshots
+// those of the cut. It records the parts that are there now and gives each the value
+// of the cut, null without one and the last one where the input is refused. A part
+// without a value goes where the cut states the end of the path it was read on. It
+// returns the refused inputs.
+func (r *Resource) measure(profile composition.Profile, admitted map[string]struct{}, before func(role string) presence, snapshots []semreg.Snapshot) []ValueRefusal {
 	var refused []ValueRefusal
 	for _, part := range profile.Parts {
 		row, ok := measuredRow(part)
@@ -145,21 +147,22 @@ func (r *Resource) measure(profile composition.Profile, admitted map[string]stru
 		delete(r.Values, selector)
 		switch state {
 		case measurementUsable:
-			r.measured[part.Role] = presence{there: published, begun: published || was.begun, path: path}
+			r.measured[part.Role] = presence{there: published, begun: published || was.begun, path: path, value: &value}
 			r.Values[selector] = value
 			delete(r.Absent, selector)
 		case measurementWithdrawn:
 			r.measured[part.Role] = presence{begun: was.begun}
 		case measurementRefused:
 			r.measured[part.Role] = was
-			if served := last[selector]; served != nil {
-				r.Values[selector] = Value{Value: typed{served}}
+			if was.value != nil {
+				r.Values[selector] = *was.value
 				delete(r.Absent, selector)
 			}
 		default:
 			if was.path.ended(snapshots) {
 				was = presence{begun: was.begun}
 			}
+			was.value = nil
 			r.measured[part.Role] = was
 		}
 	}
@@ -181,10 +184,9 @@ func (r Resource) anyMeasured(is func(presence) bool) bool {
 }
 
 // measurementOf returns what the cut says of the fact of a row, its encoded value
-// and the path that value was read on. last is the path of the last usable value;
-// a withdrawal on other paths alone leaves the value missing. A value that cannot
-// be encoded refuses the input. The reader of the facts has reported it, and one
-// given without a lens is reported here.
+// and the path that value was read on. last is the path of the last usable value.
+// A value that cannot be encoded refuses the input. The reader of the facts has
+// reported it, and one given without a lens is reported here.
 func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow, last sourcePath) (measurement, Value, sourcePath, error) {
 	if r.profile == nil {
 		// Without a lens the values are given as they are.
@@ -201,7 +203,7 @@ func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow
 		return measurementUsable, value, sourcePath{}, nil
 	}
 	own := slices.DeleteFunc(matching(row, r.facts.own), func(fact graph.LensFact) bool { return !solelyOf(fact.Key, r.ID) })
-	state, candidate := measured(own)
+	state, candidate := measured(own, last)
 	switch state {
 	case measurementUsable:
 		encoded, err := r.facts.encodeCandidate(row, candidate)
@@ -209,10 +211,6 @@ func (r *Resource) measurementOf(selector Selector, row composition.AttributeRow
 			return measurementRefused, Value{}, sourcePath{}, nil
 		}
 		return state, Value{Value: encoded}, pathOf(own[0].AssetID, candidate), nil
-	case measurementWithdrawn:
-		if !slices.ContainsFunc(own[0].Candidates, func(c semreg.FactCandidate) bool { return pathOf(own[0].AssetID, c) == last }) {
-			state = measurementMissing
-		}
 	case measurementRefused:
 		return state, Value{}, sourcePath{}, ErrMeasurement
 	}
@@ -226,10 +224,12 @@ func solelyOf(key semreg.FactKey, resource string) bool {
 
 // measured reads the facts of one measurement: its state and, where it is usable,
 // the one usable candidate. A candidate that its evaluation in the cut reports as
-// expired or unavailable is no value. An evaluation that does not match its
-// candidate refuses the input, also beside a usable candidate, and so does a
-// current observation that is not valid.
-func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
+// expired or unavailable is no value, whatever its validity. An evaluation that
+// does not match its candidate refuses the input, also beside a usable candidate,
+// and so does a current observation that is not valid. Without a usable value the
+// candidates of last, the path of the last usable value, tell a withdrawal: those
+// of other paths neither make one nor prevent it.
+func measured(facts []graph.LensFact, last sourcePath) (measurement, semreg.FactCandidate) {
 	switch {
 	case len(facts) == 0:
 		return measurementMissing, semreg.FactCandidate{}
@@ -242,19 +242,21 @@ func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
 	if candidate, ok := currentCandidate(facts); ok {
 		return measurementUsable, candidate
 	}
-	withdrawn := 0
+	onPath, withdrawn := 0, 0
 	for _, candidate := range facts[0].Candidates {
-		switch {
-		case candidate.Value != nil && usable(candidate) && evaluated(candidate, facts[0].Evaluation):
+		if candidate.Value != nil && usable(candidate) && evaluated(candidate, facts[0].Evaluation) {
 			// Several candidates are usable.
 			return measurementRefused, semreg.FactCandidate{}
-		case candidate.Quality.Availability == semreg.AvailabilityWithdrawn:
+		}
+		if pathOf(facts[0].AssetID, candidate) != last {
+			continue
+		}
+		onPath++
+		if candidate.Quality.Availability == semreg.AvailabilityWithdrawn {
 			withdrawn++
-		case candidate.Quality.Validity != semreg.ValidityGood:
-			return measurementRefused, semreg.FactCandidate{}
 		}
 	}
-	if withdrawn > 0 && withdrawn == len(facts[0].Candidates) {
+	if withdrawn > 0 && withdrawn == onPath {
 		return measurementWithdrawn, semreg.FactCandidate{}
 	}
 	return measurementMissing, semreg.FactCandidate{}

@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -119,10 +120,16 @@ func TestWhatACutSaysOfAMeasurement(t *testing.T) {
 			f.Evaluation[0].Freshness = semreg.FreshnessExpired
 			second(withdraw)(f)
 		}, measurementMissing},
-		"two current":   {second(func(*semreg.FactCandidate, *semreg.EvaluatedFact) {}), measurementRefused},
-		"conflict":      {func(f *graph.LensFact) { f.Conflicts = []semreg.Conflict{{State: semreg.ConflictOpen}} }, measurementRefused},
-		"suspect":       {func(f *graph.LensFact) { f.Candidates[0].Quality.Validity = semreg.ValiditySuspect }, measurementRefused},
-		"bad":           {func(f *graph.LensFact) { f.Candidates[0].Quality.Validity = semreg.ValidityBad }, measurementRefused},
+		"two current": {second(func(*semreg.FactCandidate, *semreg.EvaluatedFact) {}), measurementRefused},
+		"conflict":    {func(f *graph.LensFact) { f.Conflicts = []semreg.Conflict{{State: semreg.ConflictOpen}} }, measurementRefused},
+		"suspect":     {func(f *graph.LensFact) { f.Candidates[0].Quality.Validity = semreg.ValiditySuspect }, measurementRefused},
+		"bad":         {func(f *graph.LensFact) { f.Candidates[0].Quality.Validity = semreg.ValidityBad }, measurementRefused},
+		"expired suspect": {func(f *graph.LensFact) {
+			f.Candidates[0].Quality.Validity, f.Evaluation[0].Freshness = semreg.ValiditySuspect, semreg.FreshnessExpired
+		}, measurementMissing},
+		"stale bad": {func(f *graph.LensFact) {
+			f.Candidates[0].Quality.Validity, f.Evaluation[0].Freshness = semreg.ValidityBad, semreg.FreshnessStale
+		}, measurementMissing},
 		"not evaluated": {func(f *graph.LensFact) { f.Evaluation = nil }, measurementRefused},
 		"evaluated twice": {func(f *graph.LensFact) {
 			f.Evaluation = append(f.Evaluation, f.Evaluation[0])
@@ -148,15 +155,57 @@ func TestWhatACutSaysOfAMeasurement(t *testing.T) {
 	} {
 		fact := flowFact("generator-a", "31815")
 		tc.edit(&fact)
-		if got, _ := measured([]graph.LensFact{fact}); got != tc.want {
+		if got, _ := measured([]graph.LensFact{fact}, sourcePath{}); got != tc.want {
 			t.Errorf("%s: %d, want %d", name, got, tc.want)
 		}
 	}
-	if got, _ := measured(nil); got != measurementMissing {
+	if got, _ := measured(nil, sourcePath{}); got != measurementMissing {
 		t.Errorf("no fact: %d", got)
 	}
-	if got, _ := measured([]graph.LensFact{flowFact("generator-a", "31815"), flowFact("generator-a", "31815")}); got != measurementRefused {
+	if got, _ := measured([]graph.LensFact{flowFact("generator-a", "31815"), flowFact("generator-a", "31815")}, sourcePath{}); got != measurementRefused {
 		t.Errorf("two facts: %d", got)
+	}
+}
+
+// The path of the last usable value decides what a withdrawal says. Mutations
+// caught: a candidate of another path that prevents the end, a withdrawal of
+// another path that makes one, and one withdrawn sample of a path taken as the
+// withdrawal of a path that still has another.
+func TestTheLastPathDecidesAWithdrawal(t *testing.T) {
+	own := sourcePath{asset: "asset.synthetic", source: "source:a", epoch: "epoch:a", generation: "1", binding: "binding:a"}
+	other := sourcePath{asset: "asset.synthetic", source: "source:b", epoch: "epoch:b", generation: "1", binding: "binding:b"}
+	type sample struct {
+		on        sourcePath
+		withdrawn bool
+	}
+	for name, tc := range map[string]struct {
+		samples []sample
+		want    measurement
+	}{
+		"withdrawn on the last path":                                 {[]sample{{own, true}}, measurementWithdrawn},
+		"withdrawn on the last path, expired on another":             {[]sample{{own, true}, {other, false}}, measurementWithdrawn},
+		"expired on another path, withdrawn on the last":             {[]sample{{other, false}, {own, true}}, measurementWithdrawn},
+		"withdrawn on both":                                          {[]sample{{own, true}, {other, true}}, measurementWithdrawn},
+		"withdrawn on another path":                                  {[]sample{{other, true}}, measurementMissing},
+		"withdrawn on another path, expired on the last":             {[]sample{{other, true}, {own, false}}, measurementMissing},
+		"one of two samples of the last path withdrawn, one expired": {[]sample{{own, true}, {own, false}}, measurementMissing},
+	} {
+		fact := flowFact("generator-a", "31815")
+		candidate, evaluation := fact.Candidates[0], fact.Evaluation[0]
+		fact.Candidates, fact.Evaluation = nil, nil
+		for i, s := range tc.samples {
+			c, e := candidate, evaluation
+			c.CandidateID = semreg.CandidateID(fmt.Sprintf("candidate.%d", i))
+			c.Origin.SourceID, c.SourceEpochID, c.DriverGeneration, c.BindingID = &s.on.source, &s.on.epoch, &s.on.generation, &s.on.binding
+			e.CandidateID, e.Freshness, e.EffectiveAvailability = c.CandidateID, semreg.FreshnessExpired, semreg.AvailabilityUnavailable
+			if s.withdrawn {
+				c.Value, c.Quality.Availability, e.EffectiveAvailability = nil, semreg.AvailabilityWithdrawn, semreg.AvailabilityWithdrawn
+			}
+			fact.Candidates, fact.Evaluation = append(fact.Candidates, c), append(fact.Evaluation, e)
+		}
+		if got, _ := measured([]graph.LensFact{fact}, own); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
 	}
 }
 
@@ -185,7 +234,7 @@ func TestOnlyTheGeneratorsOwnFlowFeedsItsSensor(t *testing.T) {
 			for _, element := range r.Elements {
 				admitted[element] = struct{}{}
 			}
-			r.measure(*r.profile, admitted, func(string) presence { return presence{} }, nil, nil)
+			r.measure(*r.profile, admitted, func(string) presence { return presence{} }, nil)
 			return r
 		}
 		t.Fatal("generator-a is not read")

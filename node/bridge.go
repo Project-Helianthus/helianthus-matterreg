@@ -457,7 +457,7 @@ func (b *Bridge) profileOf(r Resource) (composition.Profile, bool) {
 func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []semreg.Snapshot, begun map[measuredPart]presence) []ValueRefusal {
 	profile, _ := b.profileOf(*r)
 	part := func(role string) measuredPart { return measuredPart{resource: r.ID, kind: r.Kind, role: role} }
-	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[part(role)] }, snapshots, b.lastOf(*r))
+	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[part(role)] }, snapshots)
 	for role, now := range r.measured {
 		if now.begun {
 			now.asset = r.asset
