@@ -411,6 +411,52 @@ func TestTheEndOfTheSourcePathEndsTheMeasurement(t *testing.T) {
 	}
 }
 
+// TestALinkIsNotWithdrawnBesideItsCurrentSample withdraws the identity link of the
+// flow while its sample is fresh. The publication kernel refuses the link alone,
+// because a current observed fact needs a link that names its subject, so no cut
+// holds a withdrawn link beside the reading. The link and its sample withdrawn in
+// one batch end the measurement.
+func TestALinkIsNotWithdrawnBesideItsCurrentSample(t *testing.T) {
+	t.Parallel()
+	s := startFlowSite(t)
+	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
+	s.replace(t, 4900)
+	s.refresh()
+	s.there(t, int64(4900))
+	link := s.on.link("generator-a")
+	link.State, link.Revision = semreg.LinkWithdrawn, "2"
+
+	// The number and sequence of the refused batch stay free for the next one.
+	p := s.site
+	before, _, _ := p.kernel.Current()
+	cuts := len(p.commits)
+	alone := s.on.batch(plantAsset, p.batches+1, p.sequence[s.on.source+"/"+s.on.epoch+"/"+s.on.generation]+1)
+	alone.ExpectedSemanticRevision = before.Revisions.Semantic
+	alone.IdentityLinkUpserts = append(alone.IdentityLinkUpserts, link)
+	var err error
+	if alone.BatchDigest, err = alone.ComputedDigest(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = p.kernel.Apply(alone, p.clock())
+	var refused *semreg.Error
+	if !errors.As(err, &refused) || refused.ID != semreg.IdentityNotQualified {
+		t.Fatalf("the link alone: %v, want %s", err, semreg.IdentityNotQualified)
+	}
+	if after, _, _ := p.kernel.Current(); after.SnapshotID != before.SnapshotID || len(p.commits) != cuts {
+		t.Errorf("the refused batch left snapshot %s and %d cuts, want %s and %d", after.SnapshotID, len(p.commits), before.SnapshotID, cuts)
+	}
+	s.refresh()
+	s.there(t, int64(4900))
+
+	p.commit(t, s.on, func(b *semreg.PublicationBatch) {
+		b.IdentityLinkUpserts = append(b.IdentityLinkUpserts, link)
+		b.FactWithdrawals = append(b.FactWithdrawals, s.flow)
+	})
+	s.refresh()
+	s.gone(t)
+	s.other(t, root, sensor)
+}
+
 // TestTheEndOfTheSourcePathLeavesTheIndependentParts ends the path of the flow of
 // a generator whose power another source observes. Mutations caught: an end that
 // removes the endpoint or another part, and an end of the source of the power that
