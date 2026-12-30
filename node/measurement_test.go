@@ -132,6 +132,14 @@ func TestWhatACutSaysOfAMeasurement(t *testing.T) {
 			withdraw(&f.Candidates[0], &f.Evaluation[0])
 			f.Evaluation[0].CandidateRevision = "9"
 		}, measurementRefused},
+		"current beside a suspect one": {second(func(c *semreg.FactCandidate, _ *semreg.EvaluatedFact) { c.Quality.Validity = semreg.ValiditySuspect }), measurementRefused},
+		"current beside a bad one":     {second(func(c *semreg.FactCandidate, _ *semreg.EvaluatedFact) { c.Quality.Validity = semreg.ValidityBad }), measurementRefused},
+		"current beside an expired suspect one": {second(func(c *semreg.FactCandidate, e *semreg.EvaluatedFact) {
+			c.Quality.Validity, e.Freshness = semreg.ValiditySuspect, semreg.FreshnessExpired
+		}), measurementUsable},
+		"current beside a suspect one that is not qualified": {second(func(c *semreg.FactCandidate, _ *semreg.EvaluatedFact) {
+			c.Quality.Validity, c.Quality.Qualification = semreg.ValiditySuspect, semreg.QualificationCandidate
+		}), measurementUsable},
 		"current beside one at another revision": {second(func(_ *semreg.FactCandidate, e *semreg.EvaluatedFact) { e.CandidateRevision = "9" }), measurementRefused},
 		"current beside one not evaluated": {func(f *graph.LensFact) {
 			second(func(*semreg.FactCandidate, *semreg.EvaluatedFact) {})(f)

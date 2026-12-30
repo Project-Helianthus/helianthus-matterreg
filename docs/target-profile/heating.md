@@ -286,7 +286,9 @@ as Heat Pump. The root has no cluster besides Descriptor. The parts belong to th
 one resource. A generator that publishes its measured flow temperature has a
 `flow_water_temperature` part. That part is the only one while the generator
 publishes no electrical power, no electrical energy of the current day and no
-complete set of energy values. An incomplete set brings no part beside it. The `device_energy_management` part is there only while the
+complete set of energy values. An incomplete set brings no part beside it. This
+rule also holds after the flow measurement has ended: a generator that then has
+none of these values has no endpoint. The `device_energy_management` part is there only while the
 generator publishes every one of `energy.esa.type`, `.can_generate`, `.state`,
 `.minimum_power`, `.maximum_power` and `.opt_out`, the two powers with a stated
 direction. It goes when one of them is no longer published and comes back with
@@ -366,8 +368,10 @@ observation.
 | no usable value, and a record that the path has ended | goes | |
 | only withdrawn candidates, one of them on the path of the last usable value | goes | |
 | only withdrawn candidates, all on other paths | as for no usable value | null while the part stays |
-| a conflict, several usable candidates, a value that is not valid or not representable, or a candidate whose evaluation does not match, also beside a usable one | stays as it is; the report names the refusal | the last one served |
+| a conflict, several usable candidates, or a value that is not valid or not representable | stays as it is; the report names the refusal | the last one served |
+| a usable candidate beside one whose evaluation does not match, or beside one that only its validity keeps from being usable | stays as it is; the report names the refusal | the last one served |
 | no generator | goes with the endpoint | |
+| no snapshot of the generator's asset, in a partial cut | goes with the endpoint; the measurement and its path are kept | |
 
 What a usable value is, [Current values from a SemReg lens](current-evaluation.md)
 states. A reading that its owner publishes as `candidate` is not one. No usable
@@ -381,8 +385,13 @@ withdrawn. The end of any other path changes nothing. A usable value on a new pa
 in the cut that ends the old one keeps the part. A cut that cannot be read or does
 not validate changes nothing.
 
-A part that has gone comes back only with a new usable value, and with the
-number it had. A generator that had only this part goes and comes with it. After a
+A partial cut that leaves the asset of the generator out says nothing of the
+measurement. When the asset is back without a value, the part is there again with
+null, unless that cut states the end of the path. In a complete cut without the
+asset there is no generator, and the measurement has ended.
+
+A part whose measurement has ended comes back only with a new usable value, and
+with the number it had. A generator that had only this part goes and comes with it. After a
 restart the measurement begins again with the first usable value.
 
 **Limits of this reading.** A refused input leaves this one part as it is; the

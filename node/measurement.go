@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 
 	"github.com/Project-Helianthus/helianthus-matterreg/targets/composition"
@@ -20,14 +21,27 @@ var ErrMeasurement = errors.New("node: the input of the measurement is conflicte
 // parts, none of which has had a usable value.
 const notStarted = "no measurement of the resource has had a usable value"
 
+// notFed is the reason of a resource whose measurement has ended and none of whose
+// other parts a published fact feeds.
+const notFed = "the measurement of the resource has ended and no published fact feeds another part"
+
 // measuredPart names the Measured part of one resource.
 type measuredPart struct{ resource, kind, role string }
 
-// presence tells whether a Measured part is there and the source path its last
-// usable value was read on.
+// presence tells whether a Measured part is there, whether it has been there since
+// the resource came, the source path its last usable value was read on and the
+// asset of the resource.
 type presence struct {
-	there bool
-	path  sourcePath
+	there, begun bool
+	path         sourcePath
+	asset        semreg.AssetID
+}
+
+// omitted reports whether a cut leaves out the asset of the resource and says that
+// it does not hold every asset. Such a cut tells nothing of the resource.
+func (p presence) omitted(cut driver.SemanticCut) bool {
+	return p.asset != "" && cut.Ref.Completeness == graph.CutPartial &&
+		!slices.ContainsFunc(cut.Snapshots, func(s semreg.Snapshot) bool { return s.AssetID == p.asset })
 }
 
 // sourcePath is the native path of an observation: the binding, and the source
@@ -131,11 +145,11 @@ func (r *Resource) measure(profile composition.Profile, admitted map[string]stru
 		delete(r.Values, selector)
 		switch state {
 		case measurementUsable:
-			r.measured[part.Role] = presence{there: published, path: path}
+			r.measured[part.Role] = presence{there: published, begun: published || was.begun, path: path}
 			r.Values[selector] = value
 			delete(r.Absent, selector)
 		case measurementWithdrawn:
-			r.measured[part.Role] = presence{}
+			r.measured[part.Role] = presence{begun: was.begun}
 		case measurementRefused:
 			r.measured[part.Role] = was
 			if served := last[selector]; served != nil {
@@ -144,7 +158,7 @@ func (r *Resource) measure(profile composition.Profile, admitted map[string]stru
 			}
 		default:
 			if was.path.ended(snapshots) {
-				was = presence{}
+				was = presence{begun: was.begun}
 			}
 			r.measured[part.Role] = was
 		}
@@ -154,8 +168,12 @@ func (r *Resource) measure(profile composition.Profile, admitted map[string]stru
 
 // isMeasured reports whether a Measured part of the resource is there.
 func (r Resource) isMeasured() bool {
+	return r.anyMeasured(func(part presence) bool { return part.there })
+}
+
+func (r Resource) anyMeasured(is func(presence) bool) bool {
 	for _, part := range r.measured {
-		if part.there {
+		if is(part) {
 			return true
 		}
 	}
@@ -209,13 +227,16 @@ func solelyOf(key semreg.FactKey, resource string) bool {
 // measured reads the facts of one measurement: its state and, where it is usable,
 // the one usable candidate. A candidate that its evaluation in the cut reports as
 // expired or unavailable is no value. An evaluation that does not match its
-// candidate refuses the input, also beside a usable candidate.
+// candidate refuses the input, also beside a usable candidate, and so does a
+// current observation that is not valid.
 func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
 	switch {
 	case len(facts) == 0:
 		return measurementMissing, semreg.FactCandidate{}
 	case len(facts) > 1 || len(facts[0].Conflicts) != 0,
-		slices.ContainsFunc(facts[0].Candidates, func(c semreg.FactCandidate) bool { return !evaluatedOnce(c, facts[0].Evaluation) }):
+		slices.ContainsFunc(facts[0].Candidates, func(c semreg.FactCandidate) bool {
+			return !evaluatedOnce(c, facts[0].Evaluation) || doubtful(c, facts[0].Evaluation)
+		}):
 		return measurementRefused, semreg.FactCandidate{}
 	}
 	if candidate, ok := currentCandidate(facts); ok {
@@ -237,6 +258,15 @@ func measured(facts []graph.LensFact) (measurement, semreg.FactCandidate) {
 		return measurementWithdrawn, semreg.FactCandidate{}
 	}
 	return measurementMissing, semreg.FactCandidate{}
+}
+
+// doubtful reports whether a candidate would be usable now but for its validity.
+func doubtful(candidate semreg.FactCandidate, items []semreg.EvaluatedFact) bool {
+	if candidate.Value == nil || candidate.Quality.Validity == semreg.ValidityGood {
+		return false
+	}
+	candidate.Quality.Validity = semreg.ValidityGood
+	return usable(candidate) && evaluated(candidate, items)
 }
 
 // evaluatedOnce reports whether the cut evaluates a candidate once and at its own
@@ -280,12 +310,14 @@ func (r Resource) partsThere(parts []composition.PartSpec, admitted map[string]s
 	})
 }
 
-// independent returns the settled parts of the resource. Beside a Measured part
-// that is there, the others stay only while a published fact feeds one of them. The
-// facts of a Complete part that is left out therefore bring no other part.
+// independent returns the settled parts of the resource. Once a Measured part has
+// been there, the others stay only while a published fact feeds one of them. The
+// facts of a Complete part that is left out therefore bring no other part, and the
+// end of the measurement brings none either.
 func (r Resource) independent(children []*partRows, values map[Selector]any) []*partRows {
 	isMeasured := func(child *partRows) bool { _, ok := r.measured[child.Role]; return ok }
-	if !r.isMeasured() || slices.ContainsFunc(children, func(child *partRows) bool { return !isMeasured(child) && child.stated() }) {
+	begun := r.anyMeasured(func(part presence) bool { return part.begun })
+	if !begun || slices.ContainsFunc(children, func(child *partRows) bool { return !isMeasured(child) && child.stated() }) {
 		return children
 	}
 	return slices.DeleteFunc(children, func(child *partRows) bool {

@@ -120,8 +120,8 @@ func (p path) bind(batch *semreg.PublicationBatch, resource string) {
 
 // observe is a usable observation of a thermal element of a generator, received
 // now on the path. It is fresh for 100 ns and kept for 1000 ns.
-func (p *published) observe(on path, resource, element string, value *semreg.Value) semreg.FactCandidate {
-	p.set(resource, element, value)
+func (p *published) observe(on path, resource, element string, value *semreg.Value, qualifiers ...any) semreg.FactCandidate {
+	p.set(resource, element, value, qualifiers...)
 	var key semreg.FactKey
 	for _, fact := range p.facts {
 		if string(fact.key.FactID) == element && *fact.key.Dimensions[0].Value.Text == resource {
@@ -145,6 +145,19 @@ func (p *published) observe(on path, resource, element string, value *semreg.Val
 	}
 }
 
+// batch is an empty batch of the path for an asset.
+func (p path) batch(asset semreg.AssetID, number, sequence int) semreg.PublicationBatch {
+	return semreg.PublicationBatch{
+		Contract: semreg.ContractKernelV1, BatchID: semreg.BatchID(fmt.Sprintf("batch:%d", number)), AssetID: asset,
+		SourceID: semreg.SourceID(p.source), SourceEpochID: semreg.SourceEpochID(p.epoch), DriverGeneration: semreg.Uint64(p.generation),
+		Sequence: semreg.Uint64(fmt.Sprint(sequence)), ExpectedSemanticRevision: "0", ObservedAt: plantTime(0),
+		SourceUpserts: []semreg.SourceDescriptor{}, SourceRetirements: []semreg.SourceEpochID{}, BindingUpserts: []semreg.NativeBinding{},
+		IdentityLinkUpserts: []semreg.IdentityLink{}, FactUpserts: []semreg.FactCandidate{}, FactWithdrawals: []semreg.CandidateID{},
+		ServiceUpserts: []semreg.ServiceInstance{}, ServiceWithdrawals: []semreg.ServiceInstanceID{}, CapabilityUpserts: []semreg.CapabilityInstance{},
+		CapabilityWithdrawals: []semreg.CapabilityInstanceID{}, GenerationFences: []semreg.GenerationFence{},
+	}
+}
+
 // commit publishes one batch of the path through the kernel and makes the
 // snapshot it gives a new cut.
 func (p *published) commit(t *testing.T, on path, fill func(*semreg.PublicationBatch)) {
@@ -154,15 +167,7 @@ func (p *published) commit(t *testing.T, on path, fill func(*semreg.PublicationB
 	domain := on.source + "/" + on.epoch + "/" + on.generation
 	p.sequence[domain]++
 	current, _, _ := p.kernel.Current()
-	batch := semreg.PublicationBatch{
-		Contract: semreg.ContractKernelV1, BatchID: semreg.BatchID(fmt.Sprintf("batch:%d", p.batches)), AssetID: plantAsset,
-		SourceID: semreg.SourceID(on.source), SourceEpochID: semreg.SourceEpochID(on.epoch), DriverGeneration: semreg.Uint64(on.generation),
-		Sequence: semreg.Uint64(fmt.Sprint(p.sequence[domain])), ExpectedSemanticRevision: "0", ObservedAt: plantTime(0),
-		SourceUpserts: []semreg.SourceDescriptor{}, SourceRetirements: []semreg.SourceEpochID{}, BindingUpserts: []semreg.NativeBinding{},
-		IdentityLinkUpserts: []semreg.IdentityLink{}, FactUpserts: []semreg.FactCandidate{}, FactWithdrawals: []semreg.CandidateID{},
-		ServiceUpserts: []semreg.ServiceInstance{}, ServiceWithdrawals: []semreg.ServiceInstanceID{}, CapabilityUpserts: []semreg.CapabilityInstance{},
-		CapabilityWithdrawals: []semreg.CapabilityInstanceID{}, GenerationFences: []semreg.GenerationFence{},
-	}
+	batch := on.batch(plantAsset, p.batches, p.sequence[domain])
 	if current.Revisions.Semantic != "" {
 		batch.ExpectedSemanticRevision = current.Revisions.Semantic
 	}
@@ -172,24 +177,51 @@ func (p *published) commit(t *testing.T, on path, fill func(*semreg.PublicationB
 		batch.SourceUpserts = append(batch.SourceUpserts, on.sourceRecord())
 	}
 	fill(&batch)
+	p.keep(t, p.kernel, batch, graph.CutRef{Completeness: graph.CutComplete})
+}
+
+// keep applies a batch to a kernel and makes the snapshot it gives a new cut.
+func (p *published) keep(t *testing.T, kernel *semreg.PublicationKernel, batch semreg.PublicationBatch, ref graph.CutRef) {
+	t.Helper()
 	var err error
 	if batch.BatchDigest, err = batch.ComputedDigest(); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _, err := p.kernel.Apply(batch, p.clock())
+	snapshot, _, err := kernel.Apply(batch, p.clock())
 	if err != nil {
 		t.Fatal(err)
 	}
 	members := []semreg.Snapshot{snapshot}
-	cut, err := graph.AssembleCut(members, p.catalog, graph.CutComplete)
+	cut, err := graph.AssembleCut(members, p.catalog, ref.Completeness)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := p.store.Retain(cut, members, p.catalog); err != nil {
 		t.Fatal(err)
 	}
-	p.members[cut.ID()] = snapshot
-	p.commits = append(p.commits, graph.CutRef{CutID: cut.ID(), Completeness: graph.CutComplete})
+	ref.CutID = cut.ID()
+	p.members[ref.CutID] = snapshot
+	p.commits = append(p.commits, ref)
+}
+
+// omit makes a new cut of one other asset, without the asset of the generators. A
+// partial cut says that it leaves an asset out, a complete one that there is none.
+func (p *published) omit(t *testing.T, completeness graph.Completeness) {
+	t.Helper()
+	p.batches++
+	on := path{source: "source:other", epoch: fmt.Sprintf("epoch:other:%d", p.batches), generation: "1"}
+	asset := semreg.AssetID("asset:other")
+	kernel, err := semreg.NewGraphPublicationKernel(asset, p.catalog, thermal.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := on.batch(asset, p.batches, 1)
+	batch.SourceUpserts = append(batch.SourceUpserts, on.sourceRecord())
+	ref := graph.CutRef{Completeness: completeness}
+	if completeness == graph.CutPartial {
+		ref.NotIncluded = []graph.NotIncludedAsset{{AssetID: plantAsset, Reason: graph.NotIncludedSourceUnavailable}}
+	}
+	p.keep(t, kernel, batch, ref)
 }
 
 // flowSite is a bridge over a plant of the kernel with generator-a and
@@ -407,6 +439,92 @@ func TestTheEndOfTheSourcePathLeavesTheIndependentParts(t *testing.T) {
 	if got := s.parts(s.root); !slices.Equal(got, parts) {
 		t.Errorf("parts %v, want %v", got, parts)
 	}
+}
+
+// TestTheEndOfTheFlowBringsNoOtherPart ends the flow of a generator that also
+// publishes the electrical energy of yesterday, which feeds no attribute. It had
+// its flow sensor alone and has no endpoint after it, also in the cuts that follow,
+// until a published fact feeds a part. Mutations caught: an end that brings a Power
+// Source and an Electrical Sensor without a reading, at once or one cut later, and
+// a power that does not bring them.
+func TestTheEndOfTheFlowBringsNoOtherPart(t *testing.T) {
+	s := startFlowSite(t)
+	power := path{"source:p", "epoch:p1", "1", "binding:p1"}
+	s.site.commit(t, power, func(b *semreg.PublicationBatch) {
+		power.bind(b, "generator-a")
+		b.FactUpserts = append(b.FactUpserts, s.site.observe(power, "generator-a", "thermal.energy.electrical_consumed", quantityOf("72", 6, "unit.joule"),
+			"thermal.dimension.period", "thermal.dimension.period/day", "thermal.dimension.period_offset", 1))
+	})
+	s.refresh()
+	s.there(t, int64(4500))
+	if got := s.parts(s.root); !slices.Equal(got, []uint16{s.sensor}) {
+		t.Fatalf("parts %v, want the sensor alone", got)
+	}
+
+	s.site.commit(t, s.next("epoch:a2", "1"), func(b *semreg.PublicationBatch) { b.SourceRetirements = append(b.SourceRetirements, "epoch:a1") })
+	for range 2 {
+		report := s.refresh()
+		s.gone(t)
+		if len(report.Refused) != 1 || report.Refused[0].ResourceID != "generator-a" {
+			t.Errorf("refused %+v", report.Refused)
+		}
+		s.site.commit(t, power, func(*semreg.PublicationBatch) {})
+	}
+
+	s.site.commit(t, power, func(b *semreg.PublicationBatch) {
+		b.FactUpserts = append(b.FactUpserts, s.site.observe(power, "generator-a", "thermal.measurement.electrical_power", quantityOf("500", 0, "unit.watt")))
+	})
+	s.refresh()
+	want := []uint16{s.part("generator-a", heatpump.RolePowerSource), s.part("generator-a", heatpump.RoleElectricalSensor)}
+	slices.Sort(want)
+	if got := s.parts(s.root); s.endpoint("generator-a") != s.root || !slices.Equal(got, want) {
+		t.Errorf("endpoint %d with the parts %v, want %d with %v", s.endpoint("generator-a"), got, s.root, want)
+	}
+	s.expect(s.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x08: int64(500000)})
+}
+
+// TestACutWithoutTheAssetKeepsTheMeasurement leaves the asset of the generators out
+// of a cut. Mutations caught: a partial cut that ends the measurement of a resource
+// it tells nothing of, a complete one that does not, and an end of the path that is
+// not read when the asset is back.
+func TestACutWithoutTheAssetKeepsTheMeasurement(t *testing.T) {
+	s := startFlowSite(t)
+	root, sensor := s.endpoint("generator-b"), s.part("generator-b", heatpump.RoleFlowTemperature)
+	back := func() { s.site.commit(t, s.on, func(*semreg.PublicationBatch) {}) }
+	omit := func(completeness graph.Completeness) {
+		t.Helper()
+		s.site.omit(t, completeness)
+		s.refresh()
+		s.gone(t)
+	}
+	s.lose(t)
+	s.refresh()
+	s.there(t, nil)
+
+	omit(graph.CutPartial)
+	omit(graph.CutPartial)
+	back()
+	s.refresh()
+	s.there(t, nil)
+	s.other(t, root, sensor)
+
+	omit(graph.CutPartial)
+	s.site.commit(t, s.next("epoch:a1", "2"), func(b *semreg.PublicationBatch) { b.GenerationFences = append(b.GenerationFences, s.on.fence()) })
+	s.refresh()
+	s.gone(t)
+	s.other(t, root, sensor)
+
+	on := s.next("epoch:a1", "2")
+	s.sample(t, on, 4700, func(b *semreg.PublicationBatch) { on.bind(b, "generator-a") })
+	s.refresh()
+	s.there(t, int64(4700))
+	s.lose(t)
+	s.refresh()
+	s.there(t, nil)
+	omit(graph.CutComplete)
+	back()
+	s.refresh()
+	s.gone(t)
 }
 
 // TestAnEvaluatedLossIsNoEndOfThePath lets the sample grow old on a path that

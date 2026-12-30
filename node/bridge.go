@@ -86,6 +86,9 @@ type Resource struct {
 	ValueRefusals []ValueRefusal
 
 	facts facts
+	// asset is the asset whose snapshot holds the resource, empty for a resource
+	// that was not read from a lens.
+	asset semreg.AssetID
 	// unrelated says that the configured lens does not reach the resource from
 	// its roots. A new endpoint of such a resource is added after the others.
 	unrelated bool
@@ -172,8 +175,8 @@ type Bridge struct {
 	running Running
 	node    *gfnode.Node
 	mounted map[string]*entry
-	// measured holds the Measured parts whose measurement has begun and has not
-	// ended.
+	// measured holds the Measured parts whose measurement has begun, also after its
+	// end, while their resource is there or its asset is left out of the cut.
 	measured map[measuredPart]presence
 	report   Report
 
@@ -347,12 +350,13 @@ func setTags(out *endpoint.Spec, rows *partRows) {
 // gets its number back. A changed value of a served attribute is set on its
 // server, which the SDK reports to subscribers; an unchanged value is not set.
 func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error) {
-	return b.apply(ctx, resources, nil)
+	return b.apply(ctx, resources, driver.SemanticCut{})
 }
 
 // apply is Apply for the resources of one cut. The snapshots of that cut tell
-// which source paths have ended.
-func (b *Bridge) apply(ctx context.Context, resources []Resource, snapshots []semreg.Snapshot) (Report, error) {
+// which source paths have ended, and with its completeness which assets it leaves
+// out.
+func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.SemanticCut) (Report, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.running == nil {
@@ -378,7 +382,7 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, snapshots []se
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
 	for _, r := range ordered {
 		set, ok := admitted[r.ID]
-		report.Values = append(report.Values, b.measure(&r, set, snapshots, begun)...)
+		report.Values = append(report.Values, b.measure(&r, set, cut.Snapshots, begun)...)
 		if !ok && !r.isMeasured() {
 			continue
 		}
@@ -393,6 +397,11 @@ func (b *Bridge) apply(ctx context.Context, resources []Resource, snapshots []se
 			continue
 		}
 		plans[r.ID] = p
+	}
+	for part, was := range b.measured {
+		if _, ok := seen[part.resource]; !ok && was.omitted(cut) {
+			begun[part] = was
+		}
 	}
 	numberEndpoints(plans)
 	agg := b.node.Aggregator()
@@ -443,14 +452,15 @@ func (b *Bridge) profileOf(r Resource) (composition.Profile, bool) {
 	return profile, ok
 }
 
-// measure reads the Measured parts of a resource and adds those that are there to
+// measure reads the Measured parts of a resource and adds those that have begun to
 // begun. The bridge keeps begun once the endpoints have it.
 func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []semreg.Snapshot, begun map[measuredPart]presence) []ValueRefusal {
 	profile, _ := b.profileOf(*r)
 	part := func(role string) measuredPart { return measuredPart{resource: r.ID, kind: r.Kind, role: role} }
 	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[part(role)] }, snapshots, b.lastOf(*r))
 	for role, now := range r.measured {
-		if now.there {
+		if now.begun {
+			now.asset = r.asset
 			begun[part(role)] = now
 		}
 	}
@@ -491,6 +501,9 @@ func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Sel
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
 	}
 	rows.Children = r.independent(rows.Children, values)
+	if len(r.measured) > 0 && len(rows.Children) == 0 {
+		return plan{}, &Refusal{ResourceID: r.ID, Reason: notFed}
+	}
 	if err := applyAllLimits(rows, values); err != nil {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: err.Error()}
 	}

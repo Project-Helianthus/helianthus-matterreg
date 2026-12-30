@@ -2273,6 +2273,11 @@ func TestARefusedFlowChangesNothing(t *testing.T) {
 			candidate.CandidateID, evaluation.CandidateID, evaluation.CandidateRevision = "candidate-other", "candidate-other", "9"
 			f.Candidates, f.Evaluation = append(f.Candidates, candidate), append(f.Evaluation, evaluation)
 		},
+		"suspect beside a usable candidate": func(f *graph.LensFact) {
+			candidate, evaluation := f.Candidates[0], f.Evaluation[0]
+			candidate.CandidateID, evaluation.CandidateID, candidate.Quality.Validity = "candidate-other", "candidate-other", semreg.ValiditySuspect
+			f.Candidates, f.Evaluation = append(f.Candidates, candidate), append(f.Evaluation, evaluation)
+		},
 		"outside the type": func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("60083", -2, "unit.kelvin") },
 		"another unit":     func(f *graph.LensFact) { f.Candidates[0].Value = quantityOf("50", 0, "unit.watt") },
 	} {
@@ -2345,7 +2350,8 @@ func TestAValueOutsideTheTypeOfTheSensorIsRefusedByApply(t *testing.T) {
 // TestAnEnergyValueAloneBringsNoPartBesideTheFlow publishes energy values beside
 // the flow of a generator without electrical values. Mutations caught: an
 // incomplete set that brings the power source and the electrical sensor, and a
-// complete set or an electrical value that does not bring them.
+// complete set or an electrical value that does not bring them. The rule leaves a
+// generator that never had a flow as it was.
 func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
 	const kind, power = "energy.esa.type", "thermal.measurement.electrical_power"
 	h := startHeating(t, func(h *house) { h.flow("generator-a", 4500) })
@@ -2377,4 +2383,15 @@ func TestAnEnergyValueAloneBringsNoPartBesideTheFlow(t *testing.T) {
 	expect("every energy value", heatpump.RolePowerSource, heatpump.RoleElectricalSensor, heatpump.RoleDeviceEnergyMgmt)
 	h.change(func(h *house) { h.set("generator-a", "energy.esa.opt_out", nil) })
 	expect("an incomplete set")
+
+	// A generator that never had a flow keeps the two parts it has always had.
+	h.change(func(h *house) {
+		h.add("generator-b", generatorKind)
+		h.set("generator-b", kind, values[kind])
+	})
+	want := []uint16{h.part("generator-b", heatpump.RolePowerSource), h.part("generator-b", heatpump.RoleElectricalSensor)}
+	slices.Sort(want)
+	if got := h.parts(h.endpoint("generator-b")); !slices.Equal(got, want) {
+		t.Errorf("a generator without a flow has the parts %v, want %v", got, want)
+	}
 }
