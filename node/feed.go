@@ -111,7 +111,7 @@ func (b *Bridge) applyCut(ctx context.Context, input driver.SemanticInput, cut d
 	if err != nil {
 		return Report{}, err
 	}
-	return b.Apply(ctx, resources)
+	return b.apply(ctx, resources, cut)
 }
 
 // devicesOf returns the devices of a cut: every current resource of its
@@ -389,7 +389,7 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 		id := string(reached.Resource.ResourceID)
 		e, profiled := expanded[id]
 		resource := Resource{
-			ID: id, Kind: site.kinds[id], Depth: reached.Depth, Contained: addMissing(members[id], slices.Sorted(maps.Keys(e.used))...),
+			ID: id, asset: reached.AssetID, Kind: site.kinds[id], Depth: reached.Depth, Contained: addMissing(members[id], slices.Sorted(maps.Keys(e.used))...),
 			RelationKeys: addMissing(relationsBy[id], e.relations...), Values: map[Selector]Value{}, Absent: map[Selector]struct{}{},
 			conditional: map[Selector]*Value{},
 		}
@@ -408,7 +408,7 @@ func (b *Bridge) resourcesOf(lens, joined graph.LensResult) []Resource {
 		sort.Strings(resource.Contained)
 		if profiled {
 			resource.profile = &e.profile
-			resource.facts = facts{own: own[id], contained: contained[id], zone: zonesOf(id, site), via: e.via, parts: e.parts}
+			resource.facts = facts{own: observations(e.profile, id, own[id]), contained: contained[id], zone: zonesOf(id, site), via: e.via, parts: e.parts}
 			resource.facts.collect(&resource, e.profile)
 		}
 		out = append(out, resource)

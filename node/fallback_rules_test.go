@@ -114,6 +114,7 @@ func (h *heating) has(endpoint uint16, cluster, attribute uint32) bool {
 // reach the row, which leaves the list empty; a value kept after the protection
 // cleared; a part that is composed again under another number.
 func TestABatteryWithoutAFaultListHasTheFaultsOfItsProtectionAndAlarm(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, func(p *plant) { p.barePack(packID) })
 	s.listed(packID)
 	at := s.part(packID, batterystorage.RolePowerSourceBattery)
@@ -154,6 +155,7 @@ func TestABatteryWithoutAFaultListHasTheFaultsOfItsProtectionAndAlarm(t *testing
 // battery. Mutations caught, for each attribute: the declared value or the value
 // of a condition in place of the published one.
 func TestAPublishedBatteryValueWinsOverItsRule(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, func(p *plant) { p.barePack(packID) })
 	at := s.part(packID, batterystorage.RolePowerSourceBattery)
 	set := func(element string, value *semreg.Value) {
@@ -242,6 +244,7 @@ func TestAChargerWithOnlyItsCurrentsIsListed(t *testing.T) {
 // the state of the connector left out or on another symbol; Other in place of a
 // published cause.
 func TestTheFaultStateOfAChargerFollowsItsFaultAndItsState(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, func(p *plant) { p.bareCharger(chargerID) })
 	at := s.endpoint(chargerID)
 	connector := chargerID + connectorSuffix
@@ -270,6 +273,7 @@ func TestTheFaultStateOfAChargerFollowsItsFaultAndItsState(t *testing.T) {
 // part that stays on the value served last; a device that goes away or changes
 // its number with its part.
 func TestTheEnergyPartNeedsEveryEnergyValue(t *testing.T) {
+	t.Parallel()
 	for _, device := range []struct {
 		name, id, kind, role string
 		furnish              func(*plant)
@@ -278,6 +282,7 @@ func TestTheEnergyPartNeedsEveryEnergyValue(t *testing.T) {
 		{"charger", chargerID, "evse", evse.RoleDeviceEnergyMgmt, func(p *plant) { p.bareCharger(chargerID) }},
 	} {
 		t.Run(device.name, func(t *testing.T) {
+			t.Parallel()
 			values := energyValues(device.kind)
 			if len(values) != energyValueCount {
 				t.Fatalf("%d values", len(values))

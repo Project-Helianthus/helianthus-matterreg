@@ -244,6 +244,7 @@ func TestAPackBehindAnInverterAndTheInverterAreBothDevices(t *testing.T) {
 // read from an unrelated device, which leaves the pump without its capacity and
 // its nameplate.
 func TestEveryDevicePublishedWithoutARelationHasItsValuesAndStates(t *testing.T) {
+	t.Parallel()
 	s := startCaptured(t, loose)
 	report := s.bridge.Report()
 	if !slices.Equal(endpointIDs(report), looseIDs) {
@@ -335,6 +336,7 @@ func TestAResourceThatTwoReadsReachIsOneResource(t *testing.T) {
 // Mutation caught: a new endpoint of an unrelated device numbered among those of
 // the hierarchy.
 func TestDevicesOfTheHierarchyKeepTheirNumbersAndValues(t *testing.T) {
+	t.Parallel()
 	related := func(p *plant) {
 		p.add("site", "resource.site", "")
 		p.inverter(inverterID)
@@ -440,6 +442,7 @@ func TestAnUnrelatedDeviceThatLeavesTheCutLosesItsEndpoint(t *testing.T) {
 // The joined lenses in the reverse order give the same numbers and the same
 // endpoints.
 func TestTheOrderOfTheLensesDoesNotOrderTheEndpoints(t *testing.T) {
+	t.Parallel()
 	furnish := func(p *plant) {
 		p.add("site", "resource.site", "")
 		p.inverter(inverterID)

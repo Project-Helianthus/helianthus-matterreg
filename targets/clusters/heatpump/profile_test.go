@@ -147,7 +147,7 @@ func TestIdentityAndKinds(t *testing.T) {
 }
 
 func TestRequirementsTree(t *testing.T) {
-	var nested []partrows.Requirement
+	var nested, sensor []partrows.Requirement
 	optional := map[string]string{}
 	for _, r := range Requirements() {
 		if r.Element != "device_type" {
@@ -157,8 +157,11 @@ func TestRequirementsTree(t *testing.T) {
 			nested = append(nested, r)
 		} else {
 			optional[r.Name] = r.Conformance
+			if r.Mounted != (r.ID == 0x0302) {
+				t.Fatalf("optional device type %#v", r)
+			}
 			if r.Mounted {
-				t.Fatalf("optional device type mounted %#v", r)
+				sensor = r.Children
 			}
 		}
 	}
@@ -172,6 +175,10 @@ func TestRequirementsTree(t *testing.T) {
 		if n.Min != 1 || !n.Mounted {
 			t.Fatalf("nested %#v", n)
 		}
+	}
+	if len(sensor) != 3 || sensor[0].ID != 0x0402 || sensor[0].Conformance != "M" || sensor[1].ID != 0x0003 || sensor[1].Conformance != "M" ||
+		sensor[2].ID != 0x001D || sensor[2].Children[0].Name != "TAGLIST" || sensor[2].Children[0].Conformance != "M" || !sensor[2].Children[0].Mounted {
+		t.Fatalf("temperature sensor requirements %#v", sensor)
 	}
 	ps := nested[0].Children
 	if len(ps) != 2 || ps[0].ID != 0x002F || ps[0].Children[0].Name != "WIRED" || ps[0].Children[0].Conformance != "M" ||
@@ -197,7 +204,7 @@ func TestRequirementsTree(t *testing.T) {
 
 func TestPartGeometryMatchesRequirements(t *testing.T) {
 	parts := Parts()
-	if len(parts) != 3 {
+	if len(parts) != 4 {
 		t.Fatalf("parts %d", len(parts))
 	}
 	want := map[string]struct {
@@ -207,12 +214,16 @@ func TestPartGeometryMatchesRequirements(t *testing.T) {
 		RolePowerSource:      {0x0011, 1, []uint32{0x002F}},
 		RoleDeviceEnergyMgmt: {0x050D, 3, []uint32{0x0098}},
 		RoleElectricalSensor: {0x0510, 1, []uint32{0x0090, 0x0091, 0x009C}},
+		RoleFlowTemperature:  {0x0302, 3, []uint32{0x0003, 0x0402}},
 	}
 	var roles []any
 	for _, p := range parts {
 		w, ok := want[p.Role]
 		if !ok || p.DeviceTypeID != w.device || p.Revision != w.revision || p.Count < 1 || len(p.Children) != 0 {
 			t.Fatalf("part %#v", p)
+		}
+		if p.Measured != (p.Role == RoleFlowTemperature) || p.Complete != (p.Role == RoleDeviceEnergyMgmt) || p.Optional {
+			t.Fatalf("%s: measured %v, complete %v, optional %v", p.Role, p.Measured, p.Complete, p.Optional)
 		}
 		roles = append(roles, p.Role)
 		var got []uint32
@@ -244,7 +255,7 @@ func TestEveryRowHasItsSource(t *testing.T) {
 		{"", 0x001D, 0x0000, ""}:                   []any{map[string]any{"device_type": "0x0309", "revision": 1}},
 		{"", 0x001D, 0x0001, ""}:                   []any{"0x001D"},
 		{"", 0x001D, 0x0002, ""}:                   []any{},
-		{"", 0x001D, 0x0003, ""}:                   []any{RolePowerSource, RoleDeviceEnergyMgmt, RoleElectricalSensor},
+		{"", 0x001D, 0x0003, ""}:                   []any{RolePowerSource, RoleDeviceEnergyMgmt, RoleElectricalSensor, RoleFlowTemperature},
 		{"", 0x001D, 0xFFFC, ""}:                   0,
 		{"", 0x001D, 0xFFFD, ""}:                   3,
 		{RolePowerSource, 0x001D, 0x0000, ""}:      []any{map[string]any{"device_type": "0x0011", "revision": 1}},
@@ -286,6 +297,21 @@ func TestEveryRowHasItsSource(t *testing.T) {
 		{RoleElectricalSensor, 0x0091, 0x0000, ""}: widest(14, 0),
 		{RoleElectricalSensor, 0x009C, 0xFFFC, ""}: 2,
 		{RoleElectricalSensor, 0x009C, 0xFFFD, ""}: 1,
+		{RoleFlowTemperature, 0x001D, 0x0000, ""}:  []any{map[string]any{"device_type": "0x0302", "revision": 3}},
+		{RoleFlowTemperature, 0x001D, 0x0001, ""}:  []any{"0x0003", "0x001D", "0x0402"},
+		{RoleFlowTemperature, 0x001D, 0x0002, ""}:  []any{},
+		{RoleFlowTemperature, 0x001D, 0x0003, ""}:  []any{},
+		{RoleFlowTemperature, 0x001D, 0x0004, ""}:  []any{map[string]any{"MfgCode": nil, "NamespaceId": 7, "Tag": 1, "Label": "Flow water temperature"}},
+		{RoleFlowTemperature, 0x001D, 0xFFFC, ""}:  1,
+		{RoleFlowTemperature, 0x001D, 0xFFFD, ""}:  3,
+		{RoleFlowTemperature, 0x0003, 0x0000, ""}:  0,
+		{RoleFlowTemperature, 0x0003, 0x0001, ""}:  0,
+		{RoleFlowTemperature, 0x0003, 0xFFFC, ""}:  0,
+		{RoleFlowTemperature, 0x0003, 0xFFFD, ""}:  6,
+		{RoleFlowTemperature, 0x0402, 0x0001, ""}:  nil,
+		{RoleFlowTemperature, 0x0402, 0x0002, ""}:  nil,
+		{RoleFlowTemperature, 0x0402, 0xFFFC, ""}:  0,
+		{RoleFlowTemperature, 0x0402, 0xFFFD, ""}:  6,
 	}
 	fed := map[key]string{
 		{"", 0x001D, 0x0004, ""}:                                                      composition.OriginOrdinal,
@@ -307,6 +333,7 @@ func TestEveryRowHasItsSource(t *testing.T) {
 		{RoleElectricalSensor, 0x0091, 0x0003, "Energy"}:                              "thermal.energy.electrical_consumed joule_to_milliwatt_hour",
 		{RoleElectricalSensor, 0x0091, 0x0003, "StartTimestamp"}:                      "thermal.energy.electrical_consumed local_midnight",
 		{RoleElectricalSensor, 0x0091, 0x0003, "EndTimestamp"}:                        "thermal.energy.electrical_consumed observation_time",
+		{RoleFlowTemperature, 0x0402, 0x0000, ""}:                                     "thermal.measurement.heat_generator_flow_temperature kelvin_to_centicelsius",
 	}
 	checkRows(t, declared, fed)
 }
@@ -319,12 +346,41 @@ func TestTheCommandsAreTheOperationsOfTheTarget(t *testing.T) {
 }
 
 // The catalog names no subject of a heat generator's energy facts, so each of
-// them is read from the heat generator alone. Mutation caught: an energy row
-// that takes the fact of any subject.
-func TestEveryEnergyFactIsTheGeneratorsOwn(t *testing.T) {
+// them is read from the heat generator alone, and so is its flow temperature.
+// Mutation caught: an energy or a flow row that takes the fact of any subject.
+func TestEveryEnergyFactAndTheFlowAreTheGeneratorsOwn(t *testing.T) {
 	for _, r := range allRows() {
-		if r.Origin == composition.OriginSemreg && r.Own != strings.HasPrefix(r.Element, "energy.") {
+		if r.Origin == composition.OriginSemreg && r.Own != (strings.HasPrefix(r.Element, "energy.") || r.PartKey == RoleFlowTemperature) {
 			t.Fatalf("%s has Own %v", r.ReportName(), r.Own)
+		}
+	}
+}
+
+// The row takes the target's conversion bounds and its key: the pack, its version,
+// the element and the dimension of the generator. Mutations caught: a change of any
+// of them, a clamped or an exact-only conversion, and a missing value that refuses
+// the endpoint.
+func TestTheFlowTemperatureRow(t *testing.T) {
+	var flow []composition.AttributeRow
+	for _, r := range allRows() {
+		if r.PartKey == RoleFlowTemperature && r.Origin == composition.OriginSemreg {
+			flow = append(flow, r)
+		}
+	}
+	if len(flow) != 1 {
+		t.Fatalf("rows %#v", flow)
+	}
+	r := flow[0]
+	if r.PackID != "helianthus.pack.thermal" || r.PackVersion != "1.0.0" || r.Dimension != "thermal.dimension.heat_generator" ||
+		r.Element != "thermal.measurement.heat_generator_flow_temperature" || len(r.Via) != 0 || r.Fallback != "" || r.Declared != nil {
+		t.Fatalf("source %#v", r)
+	}
+	if !reflect.DeepEqual(r.Round, &composition.Range{Minimum: -27315, Maximum: 32767}) || !r.Nullable || r.Absent != composition.AbsentNull || r.MatterType != "temperature" {
+		t.Fatalf("representation %#v", r)
+	}
+	for _, c := range Commands() {
+		if c.PartKey == RoleFlowTemperature {
+			t.Fatalf("the read-only sensor has the command %#v", c)
 		}
 	}
 }

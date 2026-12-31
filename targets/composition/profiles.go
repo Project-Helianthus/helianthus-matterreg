@@ -317,6 +317,15 @@ func (r AttributeRow) ReportName() string {
 // one of its rows. A Complete part is there only while every one of its mandatory
 // rows has a value. A part with Each is there once for every such resource that
 // publishes one, whose own facts then feed its rows. It has no parts of its own.
+//
+// A Measured part has one row that a fact feeds, a nullable one of the resource
+// itself. It is there from the first usable value of that fact until the
+// measurement or the resource is withdrawn or the source path of the last usable
+// value ends, and a missing value in between is null. Such a fact brings no other
+// part: once a Measured part has been there, the others come with the first value
+// that a published fact gives one of them and stay while a published fact feeds one
+// of them. Others that were there before it stay on the same terms: a null they
+// served is no value. Only parts of the root can be Measured.
 type PartSpec struct {
 	Role         string
 	DeviceTypeID uint32
@@ -324,6 +333,7 @@ type PartSpec struct {
 	Count        int
 	Optional     bool
 	Complete     bool
+	Measured     bool
 	Each         *Each
 	Children     []PartSpec
 	Attributes   []AttributeRow

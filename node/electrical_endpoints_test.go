@@ -664,6 +664,7 @@ func phaseRole(id string, number int) string {
 // inverter, a pack, a charger and a grid connection with accuracy facts and reads
 // what the target maps for them.
 func TestTheAggregatorListsTheFourElectricalDevicesWithTheirValues(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, fourDevices)
 	report := s.bridge.Report()
 	if len(report.Refused) != 0 {
@@ -845,6 +846,7 @@ func (s *station) at(value signedValue) uint16 {
 // and of its parts. Mutations caught: the factor of a row with the other sign,
 // and a signed row whose sign reference is not the one of its element.
 func TestTheFourPowersCarryTheSignTheTargetStates(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, exchanging)
 	for _, value := range signedValues() {
 		s.expect(s.at(value), clusterElecPwr, map[uint32]any{value.attribute: value.want})
@@ -859,6 +861,7 @@ func TestTheFourPowersCarryTheSignTheTargetStates(t *testing.T) {
 // sign rule, which keeps the value; a rule that reaches the values of another
 // element.
 func TestAPowerWithoutAStatedDirectionIsNull(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, exchanging)
 	values := signedValues()
 	elements := map[string]int{}
@@ -1062,6 +1065,7 @@ func TestTheElectricalDevicesKeepTheirNumbersAcrossARestart(t *testing.T) {
 // TestTheDirectCurrentPartFollowsItsFacts takes the direct current values of an
 // inverter away and brings them back.
 func TestTheDirectCurrentPartFollowsItsFacts(t *testing.T) {
+	t.Parallel()
 	s := startStation(t, func(p *plant) { p.inverter(inverterID) })
 	number, key := s.part(inverterID, solarpower.RoleDirectCurrent), node.PartKey(inverterID, solarpower.RoleDirectCurrent).String()
 	parts := func() []string {

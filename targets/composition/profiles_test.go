@@ -193,3 +193,46 @@ func TestProfilesReturnsEveryKindWithoutSharingRows(t *testing.T) {
 		t.Fatalf("profile enumeration shared the storage of a rule: %+v %+v %+v", row.Via, row.Sign, each)
 	}
 }
+
+// targetDocumentSHA256 is the SHA-256 of the bytes of the merged Matter target
+// document: api/v1/targets/matter-1.6.1-v1.json in the public repository
+// Project-Helianthus/helianthus-docs-semantic, at the fixed revision that the owner
+// decision on issue #202 of this repository links. It was computed from that
+// document and not copied from the lock. It changes only when the target moves, and
+// is then computed again in the same way.
+const targetDocumentSHA256 = "18374093512e448b1c9c3a1ef05d6f92f7d138f577f0b7b0824511cc2cdb817b"
+
+// Mutation caught: a wrong target digest written to the lock and to both profile
+// files alike, with the composition digest computed again. The test is offline and
+// does not read the document, which is not in this repository: it compares the three
+// files with the constant above. Whether the constant is the digest of the document
+// is checked against the document when the constant changes.
+func TestTheMappingPinsTheMergedTargetDocument(t *testing.T) {
+	type pinned struct {
+		Mapping struct {
+			SHA256 string `json:"sha256"`
+		} `json:"mapping"`
+	}
+	read := func(into any, path ...string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(path...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var lock, pilotFile pinned
+	var composed struct {
+		Profiles []pinned `json:"profiles"`
+	}
+	read(&lock, "..", "..", "sdk", "matter-sdk.lock.json")
+	read(&pilotFile, "..", "pilot", "profile.json")
+	read(&composed, "profiles.json")
+	for i, entry := range append([]pinned{lock, pilotFile}, composed.Profiles...) {
+		if entry.Mapping.SHA256 != targetDocumentSHA256 {
+			t.Errorf("mapping %d (lock, pilot, composition) pins %s, want %s", i, entry.Mapping.SHA256, targetDocumentSHA256)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"thingfabric.dev/go-fabric/cluster/spec"
 	descriptordef "thingfabric.dev/go-fabric/cluster/spec/descriptor"
@@ -85,6 +86,9 @@ type Resource struct {
 	ValueRefusals []ValueRefusal
 
 	facts facts
+	// asset is the asset whose snapshot holds the resource, empty for a resource
+	// that was not read from a lens.
+	asset semreg.AssetID
 	// unrelated says that the configured lens does not reach the resource from
 	// its roots. A new endpoint of such a resource is added after the others.
 	unrelated bool
@@ -94,6 +98,11 @@ type Resource struct {
 	// profile is the profile of the kind with its repeated parts, nil for a
 	// resource that was not read from a lens.
 	profile *composition.Profile
+	// measured holds the Measured parts by role; nil before they are read.
+	measured map[string]presence
+	// beside says that a published fact has given one of its other parts a value and
+	// that a published fact has fed one of them in every cut of its asset since.
+	beside bool
 }
 
 // PartReport is the report of one protocol part.
@@ -169,7 +178,11 @@ type Bridge struct {
 	running Running
 	node    *gfnode.Node
 	mounted map[string]*entry
-	report  Report
+	// measured holds the Measured parts whose measurement has begun, also after its
+	// end, and those of a resource whose other parts have had a value, while their
+	// resource is there in its asset or a cut leaves that asset out.
+	measured map[measuredPart]presence
+	report   Report
 
 	cursor     driver.Cursor
 	haveCursor bool
@@ -236,7 +249,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 		return err
 	}
 	b.running, b.node = running, running.Node()
-	b.mounted = map[string]*entry{}
+	b.mounted, b.measured = map[string]*entry{}, nil
 	b.cursor, b.haveCursor = driver.Cursor{}, false
 	return nil
 }
@@ -251,7 +264,7 @@ func (b *Bridge) Stop(ctx context.Context) error {
 	if err := b.running.Stop(ctx); err != nil {
 		return err
 	}
-	b.running, b.node, b.mounted = nil, nil, map[string]*entry{}
+	b.running, b.node, b.mounted, b.measured = nil, nil, map[string]*entry{}, nil
 	b.cursor, b.haveCursor = driver.Cursor{}, false
 	return nil
 }
@@ -341,6 +354,13 @@ func setTags(out *endpoint.Spec, rows *partRows) {
 // gets its number back. A changed value of a served attribute is set on its
 // server, which the SDK reports to subscribers; an unchanged value is not set.
 func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error) {
+	return b.apply(ctx, resources, driver.SemanticCut{})
+}
+
+// apply is Apply for the resources of one cut. The snapshots of that cut tell
+// which source paths have ended, and with its completeness which assets it leaves
+// out.
+func (b *Bridge) apply(ctx context.Context, resources []Resource, cut driver.SemanticCut) (Report, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.running == nil {
@@ -361,11 +381,13 @@ func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error
 	report := Report{Withheld: decision.Withheld}
 	admitted := admittedOf(decision)
 	plans := map[string]plan{}
+	kept := map[measuredPart]presence{}
 	ordered := append([]Resource(nil), resources...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
 	for _, r := range ordered {
 		set, ok := admitted[r.ID]
-		if !ok {
+		report.Values = append(report.Values, b.measure(&r, set, cut.Snapshots, kept)...)
+		if !ok && !r.isMeasured() {
 			continue
 		}
 		for _, refused := range r.ValueRefusals {
@@ -380,12 +402,21 @@ func (b *Bridge) Apply(ctx context.Context, resources []Resource) (Report, error
 		}
 		plans[r.ID] = p
 	}
+	for part, was := range b.measured {
+		if part.omitted(cut) {
+			kept[part] = was
+		}
+	}
 	numberEndpoints(plans)
 	agg := b.node.Aggregator()
 	if err := b.reconcile(ctx, agg, plans, &report); err != nil {
 		b.report = report
 		return report, err
 	}
+	for _, p := range plans {
+		p.resource.keepBeside(kept)
+	}
+	b.measured = kept
 	b.updateValues(plans, &report)
 	b.updateNumbers(&report)
 	b.finish(&report)
@@ -407,22 +438,71 @@ func admittedOf(decision publication.Decision) map[string]map[string]struct{} {
 }
 
 func (b *Bridge) plan(r Resource, admitted map[string]struct{}, report *Report) (plan, *Refusal) {
-	var last map[Selector]any
-	if mounted, ok := b.mounted[r.ID]; ok && mounted.resource.Kind == r.Kind {
-		last = mounted.applied
+	return b.planFrom(r, admitted, b.lastOf(r), report)
+}
+
+// lastOf returns the values the endpoint of the resource served last. A resource
+// with Measured parts takes none from the endpoint of another asset.
+func (b *Bridge) lastOf(r Resource) map[Selector]any {
+	mounted, ok := b.mounted[r.ID]
+	if !ok || mounted.resource.Kind != r.Kind || len(r.measured) > 0 && mounted.resource.asset != r.asset {
+		return nil
 	}
-	return b.planFrom(r, admitted, last, report)
+	return mounted.applied
+}
+
+// profileOf returns the profile of the resource, with its repeated parts where it
+// was read from a lens.
+func (b *Bridge) profileOf(r Resource) (composition.Profile, bool) {
+	profile, ok := b.profiles[r.Kind]
+	if ok && r.profile != nil {
+		profile = *r.profile
+	}
+	return profile, ok
+}
+
+// measure reads the Measured parts of a resource and adds those that have begun to
+// kept. The bridge keeps them once the endpoints have them.
+func (b *Bridge) measure(r *Resource, admitted map[string]struct{}, snapshots []semreg.Snapshot, kept map[measuredPart]presence) []ValueRefusal {
+	profile, _ := b.profileOf(*r)
+	refused := r.measure(profile, admitted, func(role string) presence { return b.measured[r.partOf(role)] }, snapshots)
+	for role, now := range r.measured {
+		r.beside = r.beside || b.measured[r.partOf(role)].beside
+		if now.begun {
+			now.beside = false
+			kept[r.partOf(role)] = now
+		}
+	}
+	return refused
+}
+
+func (r *Resource) partOf(role string) measuredPart {
+	return measuredPart{asset: r.asset, resource: r.ID, kind: r.Kind, role: role}
+}
+
+// keepBeside adds beside of a resource that has its endpoint to kept, also where no
+// measurement has begun.
+func (r *Resource) keepBeside(kept map[measuredPart]presence) {
+	if !r.beside {
+		return
+	}
+	for role, now := range r.measured {
+		now.beside = true
+		kept[r.partOf(role)] = now
+	}
 }
 
 // planFrom plans the endpoint of one resource. last holds the values served
 // last, for the rows whose fact has no usable value now.
 func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Selector]any, report *Report) (plan, *Refusal) {
-	profile, ok := b.profiles[r.Kind]
+	profile, ok := b.profileOf(r)
 	if !ok {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "no composition profile for kind " + r.Kind}
 	}
-	if r.profile != nil {
-		profile = *r.profile
+	declared := len(profile.Parts)
+	profile.Parts = r.partsThere(profile.Parts, admitted)
+	if declared > 0 && len(profile.Parts) == 0 {
+		return plan{}, &Refusal{ResourceID: r.ID, Reason: notStarted}
 	}
 	rows, err := classifyFed(profile, func(selector Selector, element string) bool {
 		_, ok := admitted[element]
@@ -444,6 +524,10 @@ func (b *Bridge) planFrom(r Resource, admitted map[string]struct{}, last map[Sel
 	values := map[Selector]any{}
 	if unknown := settle(rows, r, last, values, report); len(unknown) > 0 {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: "mandatory rows that are not nullable have a fact without a usable value", Missing: unknown}
+	}
+	rows.Children = r.independent(rows.Children, values)
+	if len(r.measured) > 0 && len(rows.Children) == 0 {
+		return plan{}, &Refusal{ResourceID: r.ID, Reason: notFed}
 	}
 	if err := applyAllLimits(rows, values); err != nil {
 		return plan{}, &Refusal{ResourceID: r.ID, Reason: err.Error()}
@@ -637,7 +721,7 @@ func shapeOf(kind string, rows *partRows) string {
 	var parts []string
 	var walk func(*partRows)
 	walk = func(p *partRows) {
-		parts = append(parts, fmt.Sprintf("%s/%d/%v/%v", p.Role, p.DeviceTypeID, p.Features, p.Tags))
+		parts = append(parts, fmt.Sprintf("%s/%d/%v/%v", p.Role, p.DeviceTypeID, p.Features, tagTexts(p.Tags)))
 		for _, d := range p.Dynamic {
 			parts = append(parts, fmt.Sprintf("%s/%d/%d", d.PartRole, d.ClusterID, d.AttributeID))
 		}
@@ -647,6 +731,21 @@ func shapeOf(kind string, rows *partRows) string {
 	}
 	walk(rows)
 	return kind + "|" + strings.Join(parts, ",")
+}
+
+// tagTexts returns the tags as text. A label is a pointer, so the tag itself does
+// not print the same for the same label.
+func tagTexts(tags []device.SemanticTag) []string {
+	out := make([]string, len(tags))
+	for i, tag := range tags {
+		var label any
+		if tag.Label != nil {
+			label = *tag.Label
+		}
+		tag.Label = nil
+		out[i] = fmt.Sprintf("%v %q", tag, fmt.Sprint(label))
+	}
+	return out
 }
 
 func (b *Bridge) reconcile(ctx context.Context, agg *gfnode.Aggregator, plans map[string]plan, report *Report) error {
