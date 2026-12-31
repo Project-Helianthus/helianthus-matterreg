@@ -715,13 +715,7 @@ func TestTheAggregatorListsTheFourHeatingDevicesWithTheirValues(t *testing.T) {
 			accuracy[0].Measured || accuracy[0].MinMeasuredValue != -(1<<62) || accuracy[0].AccuracyRanges[0].RangeMax != 1<<62 {
 			t.Errorf("accuracy %+v", accuracy)
 		}
-		// 10:30 UTC is 12:30 at the meter, whose day began at 22:00 UTC.
-		const epoch = 946684800
-		start, end := uint32(observedAt-12*3600-1800-epoch), uint32(observedAt-epoch)
-		h.expect(sensor, clusterElecEnrg, map[uint32]any{
-			0x03:           electricalenergymeasurement.EnergyMeasurementStruct{Energy: 10000000, StartTimestamp: &start, EndTimestamp: &end},
-			attrFeatureMap: uint64(9),
-		})
+		h.expectGeneratorEnergy(sensor)
 		h.expect(sensor, clusterPowerTop, map[uint32]any{attrFeatureMap: uint64(2)})
 		h.expect(energy, clusterEnergy, map[uint32]any{
 			0: uint64(1), 1: false, 2: uint64(1), 3: int64(500000), 4: int64(4000000), 7: uint64(0), attrFeatureMap: uint64(1),
@@ -2101,6 +2095,17 @@ func (h *heating) serves(id string) bool {
 	return h.bridge.Numbers()[node.RootKey(id).String()] != 0
 }
 
+func (h *heating) expectGeneratorEnergy(sensor uint16) {
+	h.t.Helper()
+	// 10:30 UTC is 12:30 at the meter, whose day began at 22:00 UTC.
+	const epoch = 946684800
+	start, end := uint32(observedAt-12*3600-1800-epoch), uint32(observedAt-epoch)
+	h.expect(sensor, clusterElecEnrg, map[uint32]any{
+		0x03:           electricalenergymeasurement.EnergyMeasurementStruct{Energy: 10000000, StartTimestamp: &start, EndTimestamp: &end},
+		attrFeatureMap: uint64(9),
+	})
+}
+
 // TestTheMeasuredFlowOfAGeneratorReachesTheController acquires the flow of a
 // generator that publishes nothing else and of one with electrical and energy
 // values, and reads the whole Temperature Sensor of each.
@@ -2153,6 +2158,7 @@ func TestTheMeasuredFlowOfAGeneratorReachesTheController(t *testing.T) {
 		t.Errorf("parts %v, want %v", got, all)
 	}
 	// The power and the energy stay, and EndpointList names the new part too.
+	h.expectGeneratorEnergy(h.part("generator-a", heatpump.RoleElectricalSensor))
 	h.expect(h.part("generator-a", heatpump.RoleElectricalSensor), clusterElecPwr, map[uint32]any{0x04: nil, 0x05: nil, 0x08: int64(1500500)})
 	h.expect(h.part("generator-a", heatpump.RoleDeviceEnergyMgmt), clusterEnergy, map[uint32]any{2: uint64(1), 3: int64(500000)})
 	listed := []any{uint64(h.endpoint("generator-a"))}
@@ -2204,6 +2210,12 @@ func TestTheFlowSensorsOfTwoGeneratorsThroughTheirLife(t *testing.T) {
 			t.Errorf("the aggregator lists %v", got)
 		}
 	}
+	candidate := func(h *house) {
+		h.flow("generator-a", 5300)
+		h.editFlow("generator-a", func(f *graph.LensFact) {
+			f.Candidates[0].Quality.Qualification = semreg.QualificationCandidate
+		})
+	}
 	evaluate := func(freshness semreg.Freshness, availability semreg.Availability) func(*house) {
 		return func(h *house) {
 			h.flow("generator-a", 5200)
@@ -2230,7 +2242,10 @@ func TestTheFlowSensorsOfTwoGeneratorsThroughTheirLife(t *testing.T) {
 		{"withdrawn", func(h *house) { h.withdrawFlow("generator-a") }, gone},
 		{"absent after the withdrawal", absent, gone},
 		{"stale after the withdrawal", evaluate(semreg.FreshnessStale, semreg.AvailabilityDegraded), gone},
+		{"candidate after the withdrawal", candidate, gone},
 		{"a new sample", func(h *house) { h.flow("generator-a", 5300) }, there(int64(5300))},
+		{"candidate after a qualified sample", candidate, there(nil)},
+		{"qualified again", func(h *house) { h.flow("generator-a", 5300) }, there(int64(5300))},
 		{"the generator withdrawn", func(h *house) { h.remove("generator-a") }, gone},
 		{"the generator back without a sample", func(h *house) { h.add("generator-a", generatorKind) }, gone},
 		{"the generator back with a sample", func(h *house) { h.flow("generator-a", 5400) }, there(int64(5400))},

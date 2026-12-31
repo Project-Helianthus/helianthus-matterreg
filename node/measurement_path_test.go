@@ -277,7 +277,12 @@ func startFlowSite(t *testing.T) *flowSite {
 		b.FactUpserts[0].FreshnessPolicy.FreshForNS, b.FactUpserts[0].FreshnessPolicy.RetainForNS = "1000000", "2000000"
 	})
 	f := newFixture(t)
-	bridge, err := node.NewWith(deviceConfig(t, f.Dir, p), f.Launcher)
+	cfg := deviceConfig(t, f.Dir, p)
+	// This site publishes only thermal facts on two generators without a
+	// meter. Keep the driver's hierarchy and thermal reads, including the
+	// per-device reads, without traversing unrelated planes on every cut.
+	cfg.Join = slices.DeleteFunc(cfg.Join, func(r graph.LensRequest) bool { return r.Lens != thermalLens })
+	bridge, err := node.NewWith(cfg, f.Launcher)
 	if err != nil {
 		t.Fatal(err)
 	}
